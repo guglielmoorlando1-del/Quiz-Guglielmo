@@ -1,0 +1,9 @@
+{
+  "name": "Sfida Quiz",
+  "short_name": "Sfida Quiz",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#0b1530",
+  "theme_color": "#0b1530",
+  "icons": [{ "src": "icona.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

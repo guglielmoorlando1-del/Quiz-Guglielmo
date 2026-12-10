@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1530">
+<title>Sfida Quiz</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icona.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icona.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+
+  <!-- HOME -->
+  <section class="screen" id="s-home">
+    <div class="brand">
+      <div class="logo" aria-hidden="true"><span>?</span></div>
+      <h1>Sfida<b>Quiz</b></h1>
+      <p class="tag">Il quiz di casa: ognuno risponde dal suo telefono</p>
+      <div class="tiles" aria-hidden="true"><i>A</i><i>B</i><i>C</i><i>D</i></div>
+    </div>
+    <div class="menu">
+      <button class="big primary" data-go="create">Crea partita</button>
+      <button class="big" data-go="join">Entra in una partita</button>
+      <button class="big" data-go="train">Allenamento</button>
+      <button class="big ghost" data-go="ranks">Classifiche</button>
+    </div>
+    <p class="foot" id="qcount"></p>
+  </section>
+
+  <!-- CREA PARTITA -->
+  <section class="screen" id="s-create">
+    <header class="bar"><button class="back" data-go="home">‹</button><h2>Nuova partita</h2></header>
+    <div class="form">
+      <label class="lbl">Gruppo (per la classifica)</label>
+      <div class="row">
+        <select id="c-group"></select>
+      </div>
+      <input id="c-newgroup" class="hidden" placeholder="Nome del gruppo, es. Famiglia" maxlength="30">
+
+      <label class="lbl">Modalità</label>
+      <div class="seg" id="c-mode">
+        <button data-v="solo" class="on">Tutti contro tutti</button>
+        <button data-v="teams">A squadre</button>
+      </div>
+      <div id="c-teams" class="hidden">
+        <div class="seg small" id="c-nteams">
+          <button data-v="2" class="on">2 squadre</button>
+          <button data-v="3">3</button>
+          <button data-v="4">4</button>
+        </div>
+        <div id="c-teamnames"></div>
+      </div>
+
+      <label class="lbl">Domande</label>
+      <div class="seg" id="c-n">
+        <button data-v="10">10</button>
+        <button data-v="20" class="on">20</button>
+        <button data-v="30">30</button>
+        <button data-v="40">40</button>
+      </div>
+
+      <label class="lbl">Tempo per risposta</label>
+      <div class="seg" id="c-time">
+        <button data-v="10">10 s</button>
+        <button data-v="15" class="on">15 s</button>
+        <button data-v="20">20 s</button>
+        <button data-v="30">30 s</button>
+      </div>
+
+      <label class="lbl">Argomenti</label>
+      <div class="chips" id="c-cats"></div>
+
+      <label class="lbl">Questo dispositivo</label>
+      <div class="seg" id="c-screen">
+        <button data-v="play" class="on">Gioco anch'io</button>
+        <button data-v="tv">È la TV / schermo grande</button>
+      </div>
+      <p class="hint" id="c-screenhint">Le domande si vedono su ogni telefono. Tu giochi da qui.</p>
+      <div id="c-tvopts" class="hidden">
+        <label class="check"><input type="checkbox" id="c-textphones"> Mostra la domanda anche sui telefoni (per chi gioca da casa sua)</label>
+      </div>
+      <input id="c-hostname" placeholder="Il tuo nome" maxlength="16">
+
+      <button class="big primary" id="c-open">Apri la sala</button>
+    </div>
+  </section>
+
+  <!-- SALA D'ATTESA (HOST) -->
+  <section class="screen" id="s-lobby">
+    <header class="bar"><button class="back" id="l-close">‹</button><h2>Sala d'attesa</h2></header>
+    <div class="lobby">
+      <div class="codebox">
+        <p>Entrate su <b id="l-site"></b> con il codice</p>
+        <div class="code" id="l-code">····</div>
+        <div class="qr" id="l-qr"></div>
+        <div class="row center">
+          <button class="small" id="l-share">Invia il link</button>
+          <button class="small ghost" id="l-full">Schermo intero</button>
+        </div>
+        <p class="status" id="l-status">Collegamento in corso…</p>
+      </div>
+      <div class="players">
+        <h3><span id="l-count">0</span> giocatori</h3>
+        <p class="hint" id="l-teamhint"></p>
+        <div id="l-list" class="plist"></div>
+        <button class="big primary" id="l-start" disabled>Inizia</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ENTRA -->
+  <section class="screen" id="s-join">
+    <header class="bar"><button class="back" data-go="home">‹</button><h2>Entra in partita</h2></header>
+    <div class="form">
+      <label class="lbl">Codice della partita</label>
+      <input id="j-code" class="codein" maxlength="4" autocapitalize="characters" autocomplete="off" placeholder="ABCD">
+      <label class="lbl">Il tuo nome</label>
+      <input id="j-name" maxlength="16" placeholder="Come ti chiami?">
+      <button class="big primary" id="j-go">Entra</button>
+      <p class="status" id="j-status"></p>
+    </div>
+  </section>
+
+  <!-- ATTESA GIOCATORE -->
+  <section class="screen" id="s-wait">
+    <header class="bar"><button class="back" id="w-leave">‹</button><h2>Sei dentro!</h2></header>
+    <div class="form">
+      <p class="hello" id="w-hello"></p>
+      <div id="w-teams" class="hidden">
+        <label class="lbl">Scegli la squadra</label>
+        <div class="teampick" id="w-teampick"></div>
+      </div>
+      <p class="hint">Aspetta che chi ha creato la partita premi <b>Inizia</b>.</p>
+      <div id="w-list" class="plist"></div>
+    </div>
+  </section>
+
+  <!-- PARTITA -->
+  <section class="screen" id="s-game">
+    <div class="ghead">
+      <span id="g-num"></span>
+      <span id="g-cat" class="cat"></span>
+      <span id="g-score" class="myscore"></span>
+    </div>
+    <div class="timer"><div id="g-bar"></div><span id="g-secs"></span></div>
+    <div class="qwrap">
+      <p id="g-q" class="question"></p>
+      <p id="g-tvnote" class="tvnote hidden">Guarda la domanda sulla TV</p>
+    </div>
+    <div id="g-opts" class="opts"></div>
+    <div class="gfoot">
+      <p id="g-feedback" class="feedback"></p>
+      <div id="g-answered" class="answered"></div>
+      <div id="g-hostctl" class="row center hidden">
+        <button class="small" id="g-next">Avanti ›</button>
+        <button class="small ghost" id="g-pause">Pausa</button>
+      </div>
+    </div>
+    <div id="g-reveal" class="reveal hidden"></div>
+  </section>
+
+  <!-- FINE -->
+  <section class="screen" id="s-end">
+    <header class="bar"><h2>Classifica finale</h2></header>
+    <div class="endwrap">
+      <div id="e-podium" class="podium"></div>
+      <div id="e-teams" class="teamres"></div>
+      <div id="e-list" class="rlist"></div>
+      <p class="hint" id="e-saved"></p>
+      <div class="row center">
+        <button class="big primary hidden" id="e-again">Rivincita</button>
+        <button class="big ghost" id="e-home">Esci</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ALLENAMENTO -->
+  <section class="screen" id="s-train">
+    <header class="bar"><button class="back" data-go="home">‹</button><h2>Allenamento</h2></header>
+    <div class="form">
+      <label class="lbl">Il tuo nome</label>
+      <input id="t-name" maxlength="16" placeholder="Come ti chiami?">
+      <label class="lbl">Domande</label>
+      <div class="seg" id="t-n">
+        <button data-v="10" class="on">10</button>
+        <button data-v="20">20</button>
+        <button data-v="30">30</button>
+      </div>
+      <label class="lbl">Tempo per risposta</label>
+      <div class="seg" id="t-time">
+        <button data-v="10">10 s</button>
+        <button data-v="15" class="on">15 s</button>
+        <button data-v="20">20 s</button>
+        <button data-v="0">Senza tempo</button>
+      </div>
+      <label class="lbl">Argomenti</label>
+      <div class="chips" id="t-cats"></div>
+      <button class="big primary" id="t-go">Inizia</button>
+      <p class="hint" id="t-best"></p>
+    </div>
+  </section>
+
+  <!-- CLASSIFICHE -->
+  <section class="screen" id="s-ranks">
+    <header class="bar"><button class="back" data-go="home">‹</button><h2>Classifiche</h2></header>
+    <div class="form">
+      <select id="r-group"></select>
+      <div id="r-table"></div>
+      <h3 class="sub">Ultime partite</h3>
+      <div id="r-matches"></div>
+      <h3 class="sub">Allenamento: record personali</h3>
+      <div id="r-train"></div>
+      <div class="row center wrap">
+        <button class="small" id="r-export">Salva copia</button>
+        <button class="small" id="r-import">Carica copia</button>
+        <button class="small danger" id="r-delete">Elimina gruppo</button>
+        <input type="file" id="r-file" accept=".json,application/json" class="hidden">
+      </div>
+      <p class="hint">Le classifiche restano sul dispositivo che crea le partite. Con "Salva copia" puoi spostarle su un altro telefono.</p>
+    </div>
+  </section>
+
+  <div id="toast" class="toast hidden"></div>
+</div>
+
+<script src="lib/peerjs.min.js"></script>
+<script src="lib/qrcode.js"></script>
+<script src="domande.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
