@@ -11,6 +11,10 @@ const LETTERS = ['A', 'B', 'C', 'D'];
 const hostCtl = document.getElementById('g-hostctl'); // pulsanti Avanti/Pausa (vengono spostati nel riquadro risultati)
 const REVEAL_MS = 7000;
 const INTRO_MS = 2000; // pausa tra una domanda e l'altra
+const HB_MS = 2000;      // battito: l'host conferma lo stato a tutti ogni 2 secondi
+const DEAD_MS = 7000;    // senza notizie per 7 secondi = collegamento perso
+const IMG_MAX = 280000;  // dimensione massima di una foto compressa (caratteri base64)
+const CHUNK = 15000;     // le foto viaggiano a blocchi per non intasare il collegamento
 /* solo per i test: ?srv=host:porta usa un server di collegamento diverso da quello pubblico */
 const SRV = (() => {
   const v = new URLSearchParams(location.search).get('srv');
@@ -145,33 +149,140 @@ function fillGroupSelect(sel, withNew) {
   return names;
 }
 
-/* ---------- chat della sala d'attesa ---------- */
-const EMOJI_ONLY = /^(\p{Extended_Pictographic}|\uFE0F|\u200D|\s){1,8}$/u;
-function setupChat(rootId, send) {
+/* ---------- chat della sala d'attesa (testo, emoji e foto) ---------- */
+const EMOJI_ONLY = /^(\p{Extended_Pictographic}|️|‍|\s){1,8}$/u;
+const IMG_RE = /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/;
+function cleanChat(t) { return String(t || '').replace(/\s+/g, ' ').trim().slice(0, 200); }
+function validImg(d) { return typeof d === 'string' && d.length <= IMG_MAX && IMG_RE.test(d); }
+function validKey(k) { return typeof k === 'string' && k.length <= 60 && /^[A-Za-z0-9:_-]+$/.test(k); }
+function sanitizeMsg(m) {
+  if (!m || typeof m !== 'object') return null;
+  const out = { id: String(m.id || '').slice(0, 40), name: cleanName(m.name) || '?', ts: +m.ts || Date.now() };
+  if (validKey(m.img)) { out.img = m.img; if (m.gone) out.gone = true; return out; }
+  out.text = cleanChat(m.text);
+  return out.text ? out : null;
+}
+function imgStore() { return H ? H.imgs : (P ? P.imgs : new Map()); }
+function msgNode(m, myId) {
+  const isEmoji = m.text && EMOJI_ONLY.test(m.text);
+  const d = el('div', 'msg' + (m.id === myId ? ' me' : '') + (isEmoji ? ' emoji' : '') + (m.img ? ' photo' : ''));
+  d.appendChild(el('b', null, m.name));
+  if (m.img) {
+    const data = imgStore().get(m.img);
+    if (data) d.appendChild(photoEl(data));
+    else { const ph = el('span', 'ph', m.gone ? '📷 foto non più disponibile' : '📷 foto in arrivo…'); ph.dataset.k = m.img; d.appendChild(ph); }
+  } else d.appendChild(document.createTextNode(m.text));
+  return d;
+}
+function photoEl(data) {
+  const img = el('img'); img.alt = 'Foto'; img.decoding = 'async';
+  img.addEventListener('load', () => {
+    const log = img.closest('.chatlog');
+    if (log && log.scrollHeight - log.scrollTop - log.clientHeight < 400) log.scrollTop = log.scrollHeight;
+  });
+  img.src = data;
+  img.addEventListener('click', () => openViewer(data));
+  return img;
+}
+// disegna solo i messaggi nuovi (niente ridisegno completo a ogni messaggio)
+function renderChat(rootId, list, myId, full) {
+  const log = $('#' + rootId + ' .chatlog');
+  const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
+  const shown = +(log.dataset.count || 0);
+  const first = log.dataset.first || '';
+  const head = list.length ? String(list[0].ts) + list[0].id : '';
+  if (full || shown > list.length || first !== head) { log.textContent = ''; log.dataset.count = '0'; }
+  if (!list.length) { log.textContent = ''; log.appendChild(el('p', 'empty', 'Nessun messaggio. Rompi il ghiaccio!')); log.dataset.count = '0'; log.dataset.first = ''; return; }
+  const empty = log.querySelector('.empty'); if (empty) empty.remove();
+  for (let i = +(log.dataset.count || 0); i < list.length; i++) log.appendChild(msgNode(list[i], myId));
+  log.dataset.count = String(list.length); log.dataset.first = head;
+  const last = list[list.length - 1];
+  if (atBottom || last.id === myId) log.scrollTop = log.scrollHeight;
+}
+// quando una foto finisce di arrivare, sostituisce il segnaposto
+function fillPhoto(rootId, key) {
+  const data = imgStore().get(key); if (!data) return;
+  $$('#' + rootId + ' .ph[data-k="' + key + '"]').forEach((ph) => ph.replaceWith(photoEl(data)));
+  const log = $('#' + rootId + ' .chatlog'); log.scrollTop = log.scrollHeight;
+}
+function setupChat(rootId, send, sendPhoto) {
   const root = $('#' + rootId);
-  const form = root.querySelector('.chatin'); const inp = form.querySelector('input');
+  const form = root.querySelector('.chatin'); const inp = form.querySelector('input[type=text]');
   form.addEventListener('submit', (e) => {
     e.preventDefault();
-    const t = inp.value.trim().slice(0, 200);
+    const t = cleanChat(inp.value);
     if (!t) return;
     send(t); inp.value = '';
   });
   root.querySelectorAll('.quick button').forEach((b) => b.addEventListener('click', () => send(b.textContent)));
-}
-function renderChat(rootId, list, myId) {
-  const log = $('#' + rootId + ' .chatlog');
-  const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
-  log.textContent = '';
-  if (!list.length) { log.appendChild(el('p', 'empty', 'Nessun messaggio. Rompi il ghiaccio!')); return; }
-  list.forEach((m) => {
-    const d = el('div', 'msg' + (m.id === myId ? ' me' : '') + (EMOJI_ONLY.test(m.text) ? ' emoji' : ''));
-    d.appendChild(el('b', null, m.name));
-    d.appendChild(document.createTextNode(m.text));
-    log.appendChild(d);
+  const file = root.querySelector('input[type=file]');
+  const btn = root.querySelector('.photo');
+  file.addEventListener('change', async () => {
+    const f = file.files && file.files[0]; file.value = '';
+    if (!f) return;
+    if (btn.classList.contains('busy')) return;
+    btn.classList.add('busy');
+    try {
+      const data = await compressImage(f);
+      await sendPhoto(data);
+    } catch (err) {
+      toast(err && err.message === 'tipo' ? 'Puoi mandare solo immagini' : 'Foto troppo grande o non leggibile');
+    } finally {
+      setTimeout(() => btn.classList.remove('busy'), 3200);
+    }
   });
-  if (atBottom || (list.length && list[list.length - 1].id === myId)) log.scrollTop = log.scrollHeight;
 }
-function cleanChat(t) { return String(t || '').replace(/\s+/g, ' ').trim().slice(0, 200); }
+/* foto: ridotta sul telefono (max ~1000 px, JPEG) prima di essere inviata */
+async function compressImage(file) {
+  if (!file || !/^image\//.test(file.type)) throw new Error('tipo');
+  if (file.size > 30e6) throw new Error('grande');
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+    let max = 1024; let q = 0.72; let out = '';
+    for (let tries = 0; tries < 5; tries++) {
+      const sc = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+      const w = Math.max(1, Math.round(img.naturalWidth * sc)); const h = Math.max(1, Math.round(img.naturalHeight * sc));
+      const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+      const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, w, h); cx.drawImage(img, 0, 0, w, h);
+      out = cv.toDataURL('image/jpeg', q);
+      if (validImg(out)) return out;
+      max = Math.round(max * 0.75); q = Math.max(0.5, q - 0.08);
+    }
+    throw new Error('grande');
+  } finally { URL.revokeObjectURL(url); }
+}
+function sendChunks(send, k, data) {
+  const n = Math.ceil(data.length / CHUNK);
+  for (let i = 0; i < n; i++) send({ t: 'imgc', k, i, n, d: data.slice(i * CHUNK, (i + 1) * CHUNK) });
+}
+function rememberImg(map, k, data) {
+  map.set(k, data);
+  while (map.size > 12) map.delete(map.keys().next().value); // tengo solo le foto più recenti
+}
+// riassembla una foto arrivata a blocchi; restituisce i dati quando è completa
+function assemble(buf, m) {
+  if (!validKey(m.k) || !Number.isInteger(m.n) || m.n < 1 || m.n > Math.ceil(IMG_MAX / CHUNK) ||
+      !Number.isInteger(m.i) || m.i < 0 || m.i >= m.n || typeof m.d !== 'string' || m.d.length > CHUNK) return { buf: null };
+  if (!buf || buf.k !== m.k) buf = { k: m.k, n: m.n, parts: new Array(m.n), got: 0 };
+  if (buf.n !== m.n) return { buf: null };
+  if (buf.parts[m.i] === undefined) { buf.parts[m.i] = m.d; buf.got++; }
+  if (buf.got < buf.n) return { buf };
+  const data = buf.parts.join('');
+  return { buf: null, data: validImg(data) ? data : null, k: buf.k };
+}
+let viewerEl = null;
+function openViewer(data) {
+  if (!viewerEl) {
+    viewerEl = el('div', 'viewer');
+    viewerEl.addEventListener('click', () => viewerEl.classList.add('hidden'));
+    document.body.appendChild(viewerEl);
+  }
+  viewerEl.textContent = '';
+  const img = el('img'); img.src = data; img.alt = 'Foto';
+  viewerEl.append(img, el('p', null, 'Tocca per chiudere'));
+  viewerEl.classList.remove('hidden');
+}
 
 /* =====================================================================
    CREA PARTITA (host)
@@ -235,10 +346,10 @@ $('#c-open').addEventListener('click', () => {
 let H = null; // stato dell'host
 
 function openRoom(settings) {
-  H = { settings, players: new Map(), phase: 'lobby', code: null, peer: null, qs: [], qi: -1, answers: {}, qStart: 0, timer: null, autoT: null, paused: false, reset: false, lastReveal: null, lastEnd: null, chat: [], readyT: null, readyLeft: 0 };
+  H = { settings, players: new Map(), phase: 'lobby', code: null, peer: null, qs: [], qi: -1, answers: {}, qStart: 0, timer: null, autoT: null, paused: false, reset: false, lastReveal: null, lastEnd: null, chat: [], imgs: new Map(), readyT: null, readyLeft: 0 };
   document.body.classList.toggle('tv', settings.tv);
   $('#l-chat .chatin').classList.toggle('hidden', settings.tv);
-  renderChat('l-chat', H.chat, 'host');
+  renderChat('l-chat', H.chat, 'host', true);
   if (!settings.tv) {
     H.players.set('host', newPlayer('host', settings.hostName, null, true));
   }
@@ -250,21 +361,51 @@ function openRoom(settings) {
   renderLobby();
   startPeer();
   keepAwake();
+  H.hb = setInterval(hostBeat, HB_MS);
+}
+function pushChat(m) {
+  H.chat.push(m); if (H.chat.length > 60) H.chat.shift();
+  broadcast({ t: 'chat', m });
+  renderChat('l-chat', H.chat, 'host');
+  if (m.id !== 'host' && H.phase === 'lobby') beep();
 }
 function hostChat(fromId, text) {
   if (!H) return;
   const t = cleanChat(text); if (!t) return;
   const p = H.players.get(fromId);
   if (p) { const now = Date.now(); if (p.lastChat && now - p.lastChat < 700) return; p.lastChat = now; }
-  const m = { id: fromId, name: p ? p.name : 'Schermo', text: t, ts: Date.now() };
-  H.chat.push(m); if (H.chat.length > 60) H.chat.shift();
-  broadcast({ t: 'chat', m });
-  renderChat('l-chat', H.chat, 'host');
-  if (fromId !== 'host' && H.phase === 'lobby') beep();
+  pushChat({ id: fromId, name: p ? p.name : 'Schermo', text: t, ts: Date.now() });
 }
-setupChat('l-chat', (t) => hostChat('host', t));
+// foto: l'host la conserva, la inoltra a blocchi agli altri e poi pubblica il messaggio
+function hostPhoto(fromId, k, data) {
+  if (!H || !validImg(data)) return;
+  const p = H.players.get(fromId);
+  rememberImg(H.imgs, k, data);
+  H.players.forEach((x) => { if (!x.isHost && x.id !== fromId) sendChunks((m) => sendTo(x, m), k, data); });
+  pushChat({ id: fromId, name: p ? p.name : 'Schermo', img: k, ts: Date.now() });
+}
+function receiveImageChunk(p, m) {
+  if (H.phase !== 'lobby') return;
+  if (typeof m.k !== 'string' || m.k.indexOf(p.id + ':') !== 0) return;
+  const r = assemble(p.imgBuf, m);
+  p.imgBuf = r.buf;
+  if (!r.data) return;
+  const now = Date.now();
+  if (now - p.lastImg < 3000) return; // una foto ogni 3 secondi al massimo
+  p.lastImg = now;
+  hostPhoto(p.id, r.k, r.data);
+}
+// cronologia per chi entra: segnala le foto non più disponibili
+function chatForClient() {
+  return H.chat.map((m) => (m.img && !H.imgs.has(m.img)) ? Object.assign({}, m, { gone: true }) : m);
+}
+function sendChatImages(p) {
+  const keys = H.chat.filter((m) => m.img && H.imgs.has(m.img)).map((m) => m.img).slice(-6);
+  keys.forEach((k) => sendChunks((m) => sendTo(p, m), k, H.imgs.get(k)));
+}
+setupChat('l-chat', (t) => hostChat('host', t), async (data) => hostPhoto('host', 'host:' + Date.now(), data));
 function newPlayer(id, name, conn, isHost) {
-  const p = { id, name, conn, connected: true, isHost: !!isHost, score: 0, correct: 0, team: null, ready: false };
+  const p = { id, name, conn, connected: true, isHost: !!isHost, score: 0, correct: 0, team: null, ready: false, lastSeen: Date.now(), imgBuf: null, lastImg: 0, lastSync: 0 };
   p.team = H.settings.teams.length ? smallestTeam() : null;
   return p;
 }
@@ -310,13 +451,31 @@ function setupHostConn(conn) {
     afterPlayersChange();
   });
 }
+function isLive(p) { return p.isHost || (p.connected && Date.now() - p.lastSeen < DEAD_MS); }
+function livePlayers() { return Array.from(H.players.values()).filter(isLive); }
 function sendTo(p, msg) { if (p.conn && p.conn.open) { try { p.conn.send(msg); } catch (e) { /* ignorato */ } } }
 function broadcast(msg) { H.players.forEach((p) => { if (!p.isHost) sendTo(p, msg); }); }
 function playersPublic() {
-  return Array.from(H.players.values()).map((p) => ({ id: p.id, name: p.name, team: p.team, on: p.connected, score: p.score, ready: p.ready }));
+  return Array.from(H.players.values()).map((p) => ({ id: p.id, name: p.name, team: p.team, on: isLive(p), score: p.score, ready: p.ready }));
 }
 function lobbyMsg() { return { t: 'lobby', players: playersPublic(), teams: H.settings.teams, phase: H.phase }; }
 
+function sendState(p) {
+  if (!H || p.isHost) return;
+  if (H.phase === 'lobby') { sendTo(p, { t: 'tolobby' }); sendTo(p, lobbyMsg()); }
+  else if (H.phase === 'intro') { const q = H.qs[H.qi]; sendTo(p, { t: 'intro', n: H.qi, total: H.qs.length, cat: catLabel(q.cat) }); }
+  else if (H.phase === 'question') sendTo(p, questionMsg(!!H.answers[p.id]));
+  else if (H.phase === 'reveal' && H.lastReveal) sendTo(p, H.lastReveal);
+  else if (H.phase === 'end' && H.lastEnd) sendTo(p, H.lastEnd);
+}
+function hostBeat() {
+  if (!H) return;
+  broadcast({ t: 'hb', ph: H.phase, n: H.qi });
+  // chi non risponde da troppo tempo viene considerato assente (così non si aspetta lui)
+  let changed = false;
+  H.players.forEach((p) => { const l = isLive(p); if (l !== p.wasLive) { p.wasLive = l; changed = true; } });
+  if (changed) afterPlayersChange();
+}
 function onHostMsg(conn, msg) {
   if (!H || !msg || typeof msg !== 'object') return;
   if (msg.t === 'join') {
@@ -325,7 +484,7 @@ function onHostMsg(conn, msg) {
     let p = H.players.get(id);
     if (p) {
       if (p.conn && p.conn !== conn) { try { p.conn.close(); } catch (e) { /* già chiusa */ } }
-      p.conn = conn; p.connected = true;
+      p.conn = conn; p.connected = true; p.lastSeen = Date.now();
     } else {
       const taken = new Set(Array.from(H.players.values()).map((x) => x.name.toLowerCase()));
       if (taken.has(name.toLowerCase())) { let k = 2; while (taken.has((name + ' ' + k).toLowerCase())) k++; name = (name + ' ' + k).slice(0, 18); }
@@ -333,17 +492,26 @@ function onHostMsg(conn, msg) {
       if (H.settings.teams.length && Number.isInteger(msg.team) && msg.team >= 0 && msg.team < H.settings.teams.length) p.team = msg.team;
       H.players.set(id, p);
     }
-    sendTo(p, { t: 'welcome', id: p.id, name: p.name, team: p.team, teams: H.settings.teams, showText: H.settings.showText, n: H.settings.n, chat: H.chat });
-    // chi rientra a partita in corso riceve lo stato attuale
-    if (H.phase === 'question') sendTo(p, questionMsg(!!H.answers[p.id]));
-    else if (H.phase === 'reveal' && H.lastReveal) sendTo(p, H.lastReveal);
-    else if (H.phase === 'end' && H.lastEnd) sendTo(p, H.lastEnd);
+    p.wasLive = true;
+    sendTo(p, { t: 'welcome', id: p.id, name: p.name, team: p.team, teams: H.settings.teams, showText: H.settings.showText, n: H.settings.n, chat: chatForClient(), ph: H.phase });
+    sendChatImages(p);
+    // chi rientra a partita in corso riceve subito lo stato attuale (pausa, domanda, risultati o fine)
+    if (H.phase !== 'lobby') sendState(p);
     afterPlayersChange();
     if (H.phase === 'lobby') toast(p.name + ' è entrato');
     return;
   }
   const p = Array.from(H.players.values()).find((x) => x.conn === conn);
   if (!p) return;
+  p.lastSeen = Date.now();
+  if (!p.connected) { p.connected = true; afterPlayersChange(); }
+  if (msg.t === 'pong') {
+    // il telefono dice in che fase si trova: se è rimasto indietro lo riallineo
+    const behind = msg.ph !== H.phase || (H.phase !== 'lobby' && msg.n !== H.qi);
+    if (behind && Date.now() - p.lastSync > 1500) { p.lastSync = Date.now(); sendState(p); }
+    return;
+  }
+  if (msg.t === 'imgc') { receiveImageChunk(p, msg); return; }
   if (msg.t === 'team' && H.phase === 'lobby' && Number.isInteger(msg.team) && msg.team >= 0 && msg.team < H.settings.teams.length) {
     p.team = msg.team; afterPlayersChange();
   } else if (msg.t === 'answer') {
@@ -365,7 +533,7 @@ function afterPlayersChange() {
 
 function checkAllReady() {
   if (!H || H.phase !== 'lobby') return;
-  const act = Array.from(H.players.values()).filter((p) => p.connected);
+  const act = livePlayers();
   const ok = act.length >= (H.settings.tv ? 1 : 2) && act.every((p) => p.ready);
   if (ok && !H.readyT) {
     H.readyLeft = 5;
@@ -386,7 +554,7 @@ function checkAllReady() {
   }
 }
 function renderReadyInfo() {
-  const act = Array.from(H.players.values()).filter((p) => p.connected);
+  const act = livePlayers();
   const r = act.filter((p) => p.ready).length;
   const info = $('#l-ready');
   if (H.readyT) { info.textContent = 'Tutti pronti! Si parte tra ' + H.readyLeft + '…'; info.className = 'readyinfo go'; }
@@ -404,14 +572,14 @@ function renderLobby() {
   const list = $('#l-list'); list.textContent = '';
   const ps = Array.from(H.players.values());
   ps.forEach((p) => {
-    const c = el('button', 'pchip' + (p.connected ? '' : ' off'));
+    const c = el('button', 'pchip' + (isLive(p) ? '' : ' off'));
     if (p.team !== null) { const d = el('span', 'dot'); d.style.background = H.settings.teams[p.team].color; c.appendChild(d); }
     c.appendChild(el('span', null, p.name + (p.isHost ? ' (tu)' : '')));
     if (p.ready) c.appendChild(el('span', 'ok', '✓'));
     if (H.settings.teams.length) c.addEventListener('click', () => { p.team = (p.team + 1) % H.settings.teams.length; afterPlayersChange(); });
     list.appendChild(c);
   });
-  const active = ps.filter((p) => p.connected).length;
+  const active = ps.filter(isLive).length;
   $('#l-count').textContent = active;
   $('#l-start').disabled = active < 1 || (H.settings.tv && active < 1);
   renderReadyInfo();
@@ -430,7 +598,7 @@ $('#l-close').addEventListener('click', () => { if (confirm('Chiudere la sala? I
 function closeRoom() {
   if (!H) return;
   try { broadcast({ t: 'closed' }); } catch (e) { /* ignorato */ }
-  clearInterval(H.timer); clearTimeout(H.autoT); clearTimeout(H.introT); hideIntro();
+  clearInterval(H.timer); clearInterval(H.hb); clearTimeout(H.autoT); clearTimeout(H.introT); clearTimeout(H.readyT); hideIntro();
   const peer = H.peer; H = null;
   setTimeout(() => { try { peer && peer.destroy(); } catch (e) { /* ignorato */ } }, 300);
   document.body.classList.remove('tv');
@@ -440,6 +608,7 @@ function closeRoom() {
 function startGame() {
   const g = groups()[H.settings.group] || { used: [] };
   const pick = pickQuestions(H.settings.n, H.settings.cats, g.used, H.settings.level);
+  if (!pick.list.length) { toast('Nessuna domanda con questi argomenti e questo livello'); return; }
   H.qs = pick.list; H.reset = pick.reset; H.qi = -1;
   if (H.readyT) { clearTimeout(H.readyT); H.readyT = null; }
   H.players.forEach((p) => { p.score = 0; p.correct = 0; p.ready = false; });
@@ -489,7 +658,7 @@ function registerAnswer(id, n, c) {
   broadcast({ t: 'answered', ids: Object.keys(H.answers), count: activeIds().length });
   checkAllAnswered();
 }
-function activeIds() { return Array.from(H.players.values()).filter((p) => p.connected).map((p) => p.id); }
+function activeIds() { return livePlayers().map((p) => p.id); }
 function checkAllAnswered() {
   const act = activeIds();
   if (act.length && act.every((id) => H.answers[id])) setTimeout(() => { if (H && H.phase === 'question') reveal(); }, 600);
@@ -498,7 +667,7 @@ function renderAnswered() {
   const box = $('#g-answered'); box.textContent = '';
   if (!H) return;
   H.players.forEach((p) => {
-    if (!p.connected) return;
+    if (!isLive(p)) return;
     box.appendChild(el('span', H.answers[p.id] ? 'done' : '', p.name));
   });
 }
@@ -593,7 +762,7 @@ function saveMatch(rank, teams) {
 $('#e-again').addEventListener('click', () => {
   if (!H) return;
   H.phase = 'lobby'; H.qi = -1;
-  H.players.forEach((p, id) => { if (!p.connected && !p.isHost) H.players.delete(id); p.ready = false; });
+  H.players.forEach((p, id) => { if (!isLive(p)) H.players.delete(id); p.ready = false; });
   broadcast({ t: 'tolobby' });
   broadcast(lobbyMsg());
   renderLobby();
@@ -792,8 +961,8 @@ $('#j-go').addEventListener('click', () => {
 function joinGame(code, name) {
   if (typeof Peer === 'undefined') { $('#j-status').textContent = 'Connessione assente: riprova.'; return; }
   if (P) leaveGame(true);
-  P = { code, name, id: myPid(), peer: null, conn: null, team: null, teams: [], showText: true, connected: false, ever: false, retries: 0, left: false, cur: null, chat: [], ready: false, counting: false };
-  renderChat('w-chat', P.chat, P.id);
+  P = { code, name, id: myPid(), peer: null, conn: null, team: null, teams: [], showText: true, connected: false, ever: false, retries: 0, left: false, cur: null, chat: [], ready: false, counting: false, ph: 'lobby', n: -1, lastMsg: Date.now(), imgs: new Map(), imgIn: {} };
+  renderChat('w-chat', P.chat, P.id, true);
   renderReadyBtn(); $('#w-readyinfo').className = 'readyinfo'; $('#w-readyinfo').textContent = 'Quando tutti sono pronti, la partita parte da sola.';
   $('#j-status').textContent = 'Mi collego…';
   $('#j-go').disabled = true;
@@ -802,6 +971,8 @@ function joinGame(code, name) {
 }
 function connectPlayer() {
   if (!P || P.left) return;
+  clearTimeout(P.retryT);
+  P.conn = null; // la vecchia connessione, chiudendosi, non deve far partire un altro tentativo
   try { if (P.peer) P.peer.destroy(); } catch (e) { /* ignorato */ }
   const peer = new Peer(peerOpts());
   P.peer = peer;
@@ -819,7 +990,7 @@ function connectPlayer() {
     P.conn = conn;
     conn.on('open', () => {
       clearTimeout(timeout);
-      P.connected = true; P.ever = true; P.retries = 0;
+      P.connected = true; P.ever = true; P.retries = 0; P.lastMsg = Date.now();
       conn.send({ t: 'join', id: P.id, name: P.name, team: P.team });
     });
     conn.on('data', (m) => { try { onPlayerMsg(m); } catch (e) { console.warn(e); } });
@@ -847,13 +1018,33 @@ function failOrRetry(msg) {
     P = null;
     return;
   }
-  if (P.retries++ < 30) {
+  if (P.retries++ < 40) {
     toast('Connessione persa, mi ricollego…');
-    setTimeout(connectPlayer, 2000);
+    clearTimeout(P.retryT);
+    P.retryT = setTimeout(connectPlayer, P.retries < 3 ? 800 : 2000);
   } else {
     toast('Impossibile ricollegarsi alla partita', 5000);
   }
 }
+/* se dal telefono di chi ha creato la partita non arriva nulla per qualche secondo,
+   il collegamento è caduto senza avvisare (standby, cambio rete): mi ricollego subito */
+function forceReconnect(reason) {
+  if (!P || P.left || !P.ever) return;
+  if (P.reconnectAt && Date.now() - P.reconnectAt < 5000) return;
+  P.reconnectAt = Date.now();
+  P.connected = false;
+  if (reason) toast(reason);
+  try { if (P.conn) P.conn.close(); } catch (e) { /* già chiusa */ }
+  connectPlayer();
+}
+setInterval(() => {
+  if (P && P.ever && !P.left && Date.now() - P.lastMsg > DEAD_MS) forceReconnect('Connessione persa, mi ricollego…');
+}, HB_MS);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || !P || !P.ever || P.left) return;
+  if (!P.conn || !P.conn.open || Date.now() - P.lastMsg > 4000) forceReconnect('Mi ricollego…');
+  else P.conn.send({ t: 'pong', ph: P.ph, n: P.n }); // chiedo subito di riallinearmi
+});
 function leaveGame(silent) {
   if (!P) return;
   P.left = true;
@@ -864,18 +1055,40 @@ function leaveGame(silent) {
   if (!silent) show('home');
 }
 $('#w-leave').addEventListener('click', () => { if (confirm('Uscire dalla partita?')) leaveGame(); });
-setupChat('w-chat', (t) => { if (P && P.conn && P.conn.open) P.conn.send({ t: 'chat', text: t }); else toast('Non sei collegato'); });
+setupChat('w-chat', (t) => { if (P && P.conn && P.conn.open) P.conn.send({ t: 'chat', text: t }); else toast('Non sei collegato'); },
+  async (data) => {
+    if (!P || !P.conn || !P.conn.open) { toast('Non sei collegato'); return; }
+    const k = P.id + ':' + Date.now();
+    rememberImg(P.imgs, k, data);
+    const c = P.conn;
+    sendChunks((m) => c.send(m), k, data);
+    toast('Foto inviata');
+  });
+function receiveImageChunkClient(m) {
+  const key = typeof m.k === 'string' ? m.k : '';
+  const r = assemble(P.imgIn[key], m);
+  if (r.buf) P.imgIn[key] = r.buf; else delete P.imgIn[key];
+  if (Object.keys(P.imgIn).length > 4) P.imgIn = {}; // protezione da trasferimenti rimasti a metà
+  if (!r.data) return;
+  rememberImg(P.imgs, r.k, r.data);
+  fillPhoto('w-chat', r.k);
+}
 
 function onPlayerMsg(m) {
   if (!P || !m || typeof m !== 'object') return;
+  P.lastMsg = Date.now();
   switch (m.t) {
+    case 'hb':
+      if (P.conn && P.conn.open) P.conn.send({ t: 'pong', ph: P.ph, n: P.n });
+      break;
+    case 'imgc': receiveImageChunkClient(m); break;
     case 'welcome':
       P.id = m.id; P.name = m.name; P.team = m.team; P.teams = m.teams || []; P.showText = m.showText;
       $('#j-go').disabled = false;
       $('#w-hello').textContent = 'Ciao ' + P.name + '!';
-      if (Array.isArray(m.chat)) { P.chat = m.chat.slice(-60); renderChat('w-chat', P.chat, P.id); }
+      if (Array.isArray(m.chat)) { P.chat = m.chat.slice(-60).map(sanitizeMsg).filter(Boolean); renderChat('w-chat', P.chat, P.id, true); }
       renderTeamPick();
-      if (!$('#s-game').classList.contains('on') && !$('#s-end').classList.contains('on')) show('wait');
+      if (m.ph === 'lobby') { P.ph = 'lobby'; P.n = -1; hideIntro(); stopCountdown(); show('wait'); }
       break;
     case 'lobby': {
       const me = m.players.find((x) => x.id === P.id);
@@ -886,7 +1099,7 @@ function onPlayerMsg(m) {
       renderWaitList(m.players);
       break;
     }
-    case 'tolobby': P.ready = false; renderReadyBtn(); show('wait'); break;
+    case 'tolobby': P.ph = 'lobby'; P.n = -1; P.ready = false; renderReadyBtn(); hideIntro(); stopCountdown(); show('wait'); break;
     case 'countdown': {
       const info = $('#w-readyinfo');
       if (m.s >= 0) { P.counting = true; info.textContent = 'Tutti pronti! Si parte tra ' + m.s + '…'; info.className = 'readyinfo go'; if (m.s <= 3) beep(); }
@@ -895,7 +1108,8 @@ function onPlayerMsg(m) {
     }
     case 'chat':
       if (m.m && typeof m.m === 'object') {
-        P.chat.push({ id: String(m.m.id), name: cleanName(m.m.name) || '?', text: cleanChat(m.m.text) });
+        const cm = sanitizeMsg(m.m); if (!cm) break;
+        P.chat.push(cm);
         if (P.chat.length > 60) P.chat.shift();
         renderChat('w-chat', P.chat, P.id);
         if (m.m.id !== P.id && $('#s-wait').classList.contains('on')) beep();
@@ -903,9 +1117,11 @@ function onPlayerMsg(m) {
       break;
     case 'start': P.counting = false; P.ready = false; renderReadyBtn(); $('#w-readyinfo').className = 'readyinfo'; break;
     case 'intro':
+      P.ph = 'intro'; P.n = m.n;
       showIntro(m.n, m.total, String(m.cat || ''));
       break;
     case 'q':
+      P.ph = 'question'; P.n = m.n;
       P.cur = m;
       renderQuestion(m, m.text ? 'play' : 'pad', (c) => { if (P && P.conn && P.conn.open) P.conn.send({ t: 'answer', n: m.n, c }); });
       $('#g-score').textContent = '';
@@ -914,7 +1130,8 @@ function onPlayerMsg(m) {
     case 'ack': break;
     case 'answered': break;
     case 'reveal': {
-      if (!$('#s-game').classList.contains('on')) {
+      P.ph = 'reveal'; P.n = m.n;
+      if (!$('#s-game').classList.contains('on') || !$('#intro').classList.contains('hidden')) {
         renderQuestion({ n: m.n, total: m.total, cat: '', text: '', opts: null, left: 0, dur: 1 }, 'pad', () => {});
         show('game');
       }
@@ -923,7 +1140,7 @@ function onPlayerMsg(m) {
       if (me >= 0) $('#g-score').textContent = fmt(m.ranking[me].score) + ' pt · ' + (me + 1) + '°';
       break;
     }
-    case 'end': hideIntro(); showEnd(m, P.id, ''); break;
+    case 'end': P.ph = 'end'; hideIntro(); showEnd(m, P.id, ''); break;
     case 'closed': toast('La partita è stata chiusa', 4000); leaveGame(); break;
     default: break;
   }
@@ -1134,4 +1351,7 @@ $('#r-delete').addEventListener('click', () => {
     show('home');
   }
   window.addEventListener('beforeunload', (e) => { if (H && H.phase !== 'lobby') { e.preventDefault(); e.returnValue = ''; } });
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    navigator.serviceWorker.register('sw.js').catch(() => { /* facoltativo */ });
+  }
 })();

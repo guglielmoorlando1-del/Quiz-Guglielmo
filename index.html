@@ -8,6 +8,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icona.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icona.svg">
+<link rel="preconnect" href="https://0.peerjs.com" crossorigin>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -119,7 +120,7 @@
         <div class="chathead">💬 Chat</div>
         <div class="chatlog"><p class="empty">Nessun messaggio. Rompi il ghiaccio!</p></div>
         <div class="quick"><button>👋</button><button>😂</button><button>🔥</button><button>👏</button><button>😱</button><button>🤞</button></div>
-        <form class="chatin"><input maxlength="200" placeholder="Scrivi un messaggio…" autocomplete="off"><button type="submit">Invia</button></form>
+        <form class="chatin"><label class="photo" title="Manda una foto">📷<input type="file" accept="image/*"></label><input type="text" maxlength="200" placeholder="Scrivi un messaggio…" autocomplete="off" enterkeyhint="send"><button type="submit">Invia</button></form>
       </div>
       </div>
     </div>
@@ -154,7 +155,7 @@
         <div class="chathead">💬 Chat</div>
         <div class="chatlog"><p class="empty">Nessun messaggio. Rompi il ghiaccio!</p></div>
         <div class="quick"><button>👋</button><button>😂</button><button>🔥</button><button>👏</button><button>😱</button><button>🤞</button></div>
-        <form class="chatin"><input maxlength="200" placeholder="Scrivi un messaggio…" autocomplete="off"><button type="submit">Invia</button></form>
+        <form class="chatin"><label class="photo" title="Manda una foto">📷<input type="file" accept="image/*"></label><input type="text" maxlength="200" placeholder="Scrivi un messaggio…" autocomplete="off" enterkeyhint="send"><button type="submit">Invia</button></form>
       </div>
     </div>
   </section>
@@ -259,10 +260,10 @@
   <div id="toast" class="toast hidden"></div>
 </div>
 
-<script src="lib/peerjs.min.js"></script>
-<script src="lib/qrcode.js"></script>
-<script src="domande.js"></script>
-<script src="domande_difficili.js"></script>
-<script src="app.js"></script>
+<script src="lib/peerjs.min.js" defer></script>
+<script src="lib/qrcode.js" defer></script>
+<script src="domande.js" defer></script>
+<script src="domande_difficili.js" defer></script>
+<script src="app.js" defer></script>
 </body>
 </html>
