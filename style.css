@@ -266,14 +266,3 @@ body.tv .msg { font-size: 22px; } body.tv .chatlog { max-height: 340px; }
 .brand h1 .by { font-size: .42em; font-weight: 700; color: var(--muted); letter-spacing: 1px; margin-top: 6px; }
 .brand h1 .by b { color: var(--gold); font-weight: 900; font-size: 1.25em; letter-spacing: 0; }
 .brand .tag { margin-top: 14px; }
-
-/* foto in chat */
-.chatin .photo { display: grid; place-items: center; width: 46px; flex: none; border-radius: 12px; background: var(--card); font-size: 22px; cursor: pointer; }
-.chatin .photo input { display: none; }
-.chatin .photo.busy { opacity: .4; pointer-events: none; }
-.msg.photo { padding: 6px; }
-.msg.photo img { display: block; max-width: min(240px, 60vw); max-height: 260px; border-radius: 10px; cursor: zoom-in; background: #0003; }
-.msg.photo .ph { display: block; padding: 6px 8px; color: var(--muted); font-size: 14px; }
-.viewer { position: fixed; inset: 0; z-index: 20; background: #000e; display: grid; place-content: center; justify-items: center; gap: 10px; padding: 16px; }
-.viewer img { max-width: 94vw; max-height: 84vh; border-radius: 12px; }
-.viewer p { color: var(--muted); margin: 0; }
