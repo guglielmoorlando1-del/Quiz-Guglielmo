@@ -250,3 +250,14 @@ body.tv .msg { font-size: 22px; } body.tv .chatlog { max-height: 340px; }
 .readyinfo { text-align: center; color: var(--muted); font-weight: 700; margin: 6px 0 10px; min-height: 1.2em; }
 .readyinfo.go { color: var(--gold); font-size: 22px; animation: pulse .5s ease-in-out infinite alternate; }
 .pchip .ok { color: var(--ok); font-weight: 900; }
+
+/* pausa tra una domanda e l'altra */
+.intro { position: fixed; inset: 0; z-index: 8; display: grid; place-content: center; justify-items: center; text-align: center; gap: 6px; background: radial-gradient(ellipse at center, #1c3270f5 0%, #0b1530fa 70%); animation: fadein .2s ease both; }
+.intro .in-label { margin: 0; color: var(--muted); font-size: clamp(18px, 4vw, 28px); font-weight: 700; text-transform: uppercase; letter-spacing: 3px; }
+.intro .in-n { margin: 0; font-size: clamp(64px, 18vw, 150px); font-weight: 900; color: var(--gold); line-height: 1; text-shadow: 0 8px 40px #ffc93c55; animation: pop .45s cubic-bezier(.2, 1.5, .4, 1) both; }
+.intro .in-n small { font-size: .38em; color: var(--muted); font-weight: 800; }
+.intro .in-cat { margin: 8px 0 0; font-size: clamp(22px, 5vw, 40px); font-weight: 800; animation: rise .4s .1s ease both; }
+.intro .in-bar { width: min(320px, 70vw); height: 8px; border-radius: 9px; background: #ffffff1f; overflow: hidden; margin-top: 18px; }
+.intro .in-bar div { height: 100%; width: 100%; background: var(--gold); transform-origin: left; animation: shrink linear forwards; }
+@keyframes shrink { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+@keyframes fadein { from { opacity: 0; } to { opacity: 1; } }

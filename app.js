@@ -10,6 +10,7 @@ const TEAM_DEFAULT = ['Rossi', 'Blu', 'Arancioni', 'Verdi'];
 const LETTERS = ['A', 'B', 'C', 'D'];
 const hostCtl = document.getElementById('g-hostctl'); // pulsanti Avanti/Pausa (vengono spostati nel riquadro risultati)
 const REVEAL_MS = 7000;
+const INTRO_MS = 2000; // pausa tra una domanda e l'altra
 /* solo per i test: ?srv=host:porta usa un server di collegamento diverso da quello pubblico */
 const SRV = (() => {
   const v = new URLSearchParams(location.search).get('srv');
@@ -429,7 +430,7 @@ $('#l-close').addEventListener('click', () => { if (confirm('Chiudere la sala? I
 function closeRoom() {
   if (!H) return;
   try { broadcast({ t: 'closed' }); } catch (e) { /* ignorato */ }
-  clearInterval(H.timer); clearTimeout(H.autoT);
+  clearInterval(H.timer); clearTimeout(H.autoT); clearTimeout(H.introT); hideIntro();
   const peer = H.peer; H = null;
   setTimeout(() => { try { peer && peer.destroy(); } catch (e) { /* ignorato */ } }, 300);
   document.body.classList.remove('tv');
@@ -455,6 +456,16 @@ function nextQuestion() {
   clearTimeout(H.autoT);
   H.qi++;
   if (H.qi >= H.qs.length) { endGame(); return; }
+  H.phase = 'intro'; H.answers = {};
+  const qi = H.qs[H.qi];
+  broadcast({ t: 'intro', n: H.qi, total: H.qs.length, cat: catLabel(qi.cat) });
+  hostCtl.classList.add('hidden');
+  showIntro(H.qi, H.qs.length, catLabel(qi.cat));
+  clearTimeout(H.introT);
+  H.introT = setTimeout(beginQuestion, INTRO_MS);
+}
+function beginQuestion() {
+  if (!H || H.phase !== 'intro') return;
   H.phase = 'question'; H.answers = {}; H.dur = H.settings.time * 1000; H.qStart = Date.now();
   broadcast(questionMsg(false));
   const q = H.qs[H.qi];
@@ -589,6 +600,7 @@ $('#e-again').addEventListener('click', () => {
   show('lobby');
 });
 $('#e-home').addEventListener('click', () => {
+  hideIntro();
   if (H) { if (confirm('Chiudere la sala?')) closeRoom(); return; }
   if (P) leaveGame();
   T = null; document.body.classList.remove('tv'); show('home');
@@ -597,8 +609,26 @@ $('#e-home').addEventListener('click', () => {
 /* =====================================================================
    VISTA DI GIOCO (comune a host, giocatore e allenamento)
    ===================================================================== */
+let introT = null;
+function showIntro(n, total, cat) {
+  stopCountdown();
+  $('#g-reveal').classList.add('hidden');
+  const nEl = $('#in-n'); nEl.textContent = String(n + 1);
+  const small = el('small', null, ' / ' + total); nEl.appendChild(small);
+  $('#in-cat').textContent = cat || '';
+  const bar = $('#in-bar'); bar.style.animation = 'none'; void bar.offsetWidth; bar.style.animation = '';
+  bar.style.animationDuration = INTRO_MS + 'ms';
+  const box = $('#intro'); box.classList.remove('hidden');
+  ['#in-n', '#in-cat'].forEach((x) => { const e = $(x); e.style.animation = 'none'; void e.offsetWidth; e.style.animation = ''; });
+  clearTimeout(introT); introT = setTimeout(hideIntro, INTRO_MS + 1500);
+  show('game');
+}
+function hideIntro() { clearTimeout(introT); $('#intro').classList.add('hidden'); }
+function catLabel(c) { return ((CATEGORIE[c] && CATEGORIE[c].icona) ? CATEGORIE[c].icona + ' ' : '') + catName(c); }
+
 let countdown = null;
 function renderQuestion(q, mode, onPick) {
+  hideIntro();
   // mode: 'tv' (solo schermo), 'play' (testo + pulsanti), 'pad' (solo pulsanti A-D)
   $('#g-reveal').classList.add('hidden');
   $('#g-feedback').textContent = ''; $('#g-feedback').className = 'feedback';
@@ -864,6 +894,9 @@ function onPlayerMsg(m) {
       }
       break;
     case 'start': P.counting = false; P.ready = false; renderReadyBtn(); $('#w-readyinfo').className = 'readyinfo'; break;
+    case 'intro':
+      showIntro(m.n, m.total, String(m.cat || ''));
+      break;
     case 'q':
       P.cur = m;
       renderQuestion(m, m.text ? 'play' : 'pad', (c) => { if (P && P.conn && P.conn.open) P.conn.send({ t: 'answer', n: m.n, c }); });
@@ -882,7 +915,7 @@ function onPlayerMsg(m) {
       if (me >= 0) $('#g-score').textContent = fmt(m.ranking[me].score) + ' pt · ' + (me + 1) + '°';
       break;
     }
-    case 'end': showEnd(m, P.id, ''); break;
+    case 'end': hideIntro(); showEnd(m, P.id, ''); break;
     case 'closed': toast('La partita è stata chiusa', 4000); leaveGame(); break;
     default: break;
   }
@@ -954,8 +987,14 @@ function trainNext() {
   clearTimeout(T.timer);
   T.qi++;
   if (T.qi >= T.qs.length) { trainEnd(); return; }
-  T.phase = 'q';
+  T.phase = 'intro';
   const q = T.qs[T.qi];
+  showIntro(T.qi, T.qs.length, catLabel(q.cat));
+  T.timer = setTimeout(() => trainBegin(q), INTRO_MS);
+}
+function trainBegin(q) {
+  if (!T || T.phase !== 'intro') return;
+  T.phase = 'q';
   T.start = performance.now();
   renderQuestion({ n: T.qi, total: T.qs.length, cat: catName(q.cat), text: q.text, opts: q.opts, left: T.time, dur: T.time }, 'play', (c) => trainAnswer(c));
   hostCtl.classList.add('hidden');
