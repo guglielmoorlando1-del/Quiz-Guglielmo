@@ -1,4 +1,4 @@
-# Sfida Quiz
+# Quiz by Ebriel
 
 Quiz a risposta multipla da giocare in compagnia: ognuno risponde dal proprio telefono.
 

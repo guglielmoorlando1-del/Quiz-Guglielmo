@@ -1,4 +1,4 @@
-/* Archivio domande di Sfida Quiz.
+/* Archivio domande di Quiz by Ebriel.
    Formato: [categoria, domanda, RISPOSTA GIUSTA, sbagliata, sbagliata, sbagliata]
    L'ordine delle risposte viene mescolato a ogni partita.
    Per aggiungere domande basta aggiungere righe con lo stesso formato. */

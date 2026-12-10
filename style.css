@@ -261,3 +261,8 @@ body.tv .msg { font-size: 22px; } body.tv .chatlog { max-height: 340px; }
 .intro .in-bar div { height: 100%; width: 100%; background: var(--gold); transform-origin: left; animation: shrink linear forwards; }
 @keyframes shrink { from { transform: scaleX(1); } to { transform: scaleX(0); } }
 @keyframes fadein { from { opacity: 0; } to { opacity: 1; } }
+
+.brand h1 { display: flex; flex-direction: column; align-items: center; line-height: .95; }
+.brand h1 .by { font-size: .42em; font-weight: 700; color: var(--muted); letter-spacing: 1px; margin-top: 6px; }
+.brand h1 .by b { color: var(--gold); font-weight: 900; font-size: 1.25em; letter-spacing: 0; }
+.brand .tag { margin-top: 14px; }

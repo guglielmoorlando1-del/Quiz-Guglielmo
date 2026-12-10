@@ -1,5 +1,5 @@
 'use strict';
-/* Sfida Quiz — quiz multigiocatore: il dispositivo che crea la partita fa da centrale,
+/* Quiz by Ebriel — quiz multigiocatore: il dispositivo che crea la partita fa da centrale,
    gli altri si collegano con un codice (WebRTC tramite PeerJS). Nessun account. */
 
 const $ = (s) => document.querySelector(s);
@@ -419,9 +419,9 @@ function renderLobby() {
 $('#l-start').addEventListener('click', startGame);
 $('#l-share').addEventListener('click', async () => {
   const url = baseUrl() + '?p=' + H.code;
-  const text = 'Entra nella mia partita di Sfida Quiz! Codice ' + H.code;
+  const text = 'Entra nella mia partita di Quiz by Ebriel! Codice ' + H.code;
   try {
-    if (navigator.share) { await navigator.share({ title: 'Sfida Quiz', text, url }); return; }
+    if (navigator.share) { await navigator.share({ title: 'Quiz by Ebriel', text, url }); return; }
   } catch (e) { /* annullato */ }
   try { await navigator.clipboard.writeText(text + ' ' + url); toast('Link copiato'); } catch (e) { toast(url, 6000); }
 });
@@ -1086,7 +1086,7 @@ function renderTrainTable() {
 $('#r-export').addEventListener('click', () => {
   const data = { app: 'sfidaquiz', v: 1, groups: groups(), train: store.get('sq_train', {}) };
   const blob = new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' });
-  const a = el('a'); a.href = URL.createObjectURL(blob); a.download = 'sfidaquiz-classifiche.json';
+  const a = el('a'); a.href = URL.createObjectURL(blob); a.download = 'quiz-by-ebriel-classifiche.json';
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 });

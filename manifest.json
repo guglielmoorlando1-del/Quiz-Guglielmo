@@ -1,6 +1,6 @@
 {
-  "name": "Sfida Quiz",
-  "short_name": "Sfida Quiz",
+  "name": "Quiz by Ebriel",
+  "short_name": "Quiz Ebriel",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#0b1530",
