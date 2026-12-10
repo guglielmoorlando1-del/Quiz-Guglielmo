@@ -73,16 +73,20 @@ async function keepAwake() {
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && (H || P)) keepAwake(); });
 
 /* ---------- domande ---------- */
+// archivio completo: prima le facili (domande.js), poi le difficili (domande_difficili.js)
+const ALL = DOMANDE.concat(typeof DOMANDE_DIFFICILI !== 'undefined' ? DOMANDE_DIFFICILI : []);
+function levelOf(i) { return i < DOMANDE.length ? 'facile' : 'difficile'; }
+function levelOk(i, level) { return !level || level === 'misto' || levelOf(i) === level; }
 function catName(c) { return (CATEGORIE[c] && CATEGORIE[c].nome) || c; }
 function buildQuestion(i) {
-  const d = DOMANDE[i];
+  const d = ALL[i];
   const opts = shuffle([d[2], d[3], d[4], d[5]]);
   return { id: i, cat: d[0], text: d[1], opts, correct: opts.indexOf(d[2]) };
 }
-function pickQuestions(n, cats, usedArr) {
+function pickQuestions(n, cats, usedArr, level) {
   const used = new Set(usedArr || []);
   const pool = [];
-  DOMANDE.forEach((d, i) => { if (cats.includes(d[0])) pool.push(i); });
+  ALL.forEach((d, i) => { if (cats.includes(d[0]) && levelOk(i, level)) pool.push(i); });
   const fresh = shuffle(pool.filter((i) => !used.has(i)));
   let list = fresh.slice(0, n);
   let reset = false;
@@ -105,11 +109,12 @@ $$('.seg').forEach((seg) => seg.addEventListener('click', (e) => {
   seg.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
   seg.dispatchEvent(new Event('change'));
 }));
-function renderCats(box) {
+function renderCats(box, level) {
+  const before = box.children.length ? selectedCats(box) : null;
   box.textContent = '';
-  const saved = store.get('sq_cats', null);
+  const saved = before || store.get('sq_cats', null);
   Object.keys(CATEGORIE).forEach((c) => {
-    const n = DOMANDE.filter((d) => d[0] === c).length;
+    let n = 0; ALL.forEach((d, i) => { if (d[0] === c && levelOk(i, level)) n++; });
     const b = el('button', !saved || saved.includes(c) ? 'on' : '', CATEGORIE[c].icona + ' ' + CATEGORIE[c].nome + ' (' + n + ')');
     b.dataset.v = c;
     b.addEventListener('click', () => b.classList.toggle('on'));
@@ -146,7 +151,8 @@ function prepareCreate() {
   fillGroupSelect($('#c-group'), true);
   $('#c-newgroup').classList.toggle('hidden', $('#c-group').value !== '__new');
   $('#c-hostname').value = store.get('sq_name', '');
-  renderCats($('#c-cats'));
+  setSeg('c-level', store.get('sq_level', 'difficile'));
+  renderCats($('#c-cats'), segValue('c-level'));
   renderTeamNames();
   updateScreenHint();
 }
@@ -154,6 +160,9 @@ $('#c-group').addEventListener('change', () => $('#c-newgroup').classList.toggle
 $('#c-mode').addEventListener('change', () => $('#c-teams').classList.toggle('hidden', segValue('c-mode') !== 'teams'));
 $('#c-nteams').addEventListener('change', renderTeamNames);
 $('#c-screen').addEventListener('change', updateScreenHint);
+$('#c-level').addEventListener('change', () => renderCats($('#c-cats'), segValue('c-level')));
+$('#t-level').addEventListener('change', () => renderCats($('#t-cats'), segValue('t-level')));
+function setSeg(id, v) { $$('#' + id + ' button').forEach((b) => b.classList.toggle('on', b.dataset.v === v)); }
 function renderTeamNames() {
   const n = +segValue('c-nteams'); const box = $('#c-teamnames');
   const old = $$('#c-teamnames input').map((i) => i.value);
@@ -179,6 +188,7 @@ $('#c-open').addEventListener('click', () => {
   const cats = selectedCats($('#c-cats'));
   if (!cats.length) { toast('Scegli almeno un argomento'); return; }
   store.set('sq_cats', cats);
+  const level = segValue('c-level'); store.set('sq_level', level);
   const tv = segValue('c-screen') === 'tv';
   const hostName = cleanName($('#c-hostname').value);
   if (!tv && !hostName) { toast('Scrivi il tuo nome'); return; }
@@ -188,7 +198,7 @@ $('#c-open').addEventListener('click', () => {
     : [];
   const g = groups(); if (!g[group]) { g[group] = { players: {}, matches: [], used: [] }; } g[group].last = Date.now(); saveGroups(g);
   openRoom({
-    group, cats, teams, n: +segValue('c-n'), time: +segValue('c-time'),
+    group, cats, teams, level, n: +segValue('c-n'), time: +segValue('c-time'),
     tv, showText: !tv || $('#c-textphones').checked, hostName
   });
 });
@@ -343,7 +353,7 @@ function closeRoom() {
 
 function startGame() {
   const g = groups()[H.settings.group] || { used: [] };
-  const pick = pickQuestions(H.settings.n, H.settings.cats, g.used);
+  const pick = pickQuestions(H.settings.n, H.settings.cats, g.used, H.settings.level);
   H.qs = pick.list; H.reset = pick.reset; H.qi = -1;
   H.players.forEach((p) => { p.score = 0; p.correct = 0; });
   H.paused = false; $('#g-pause').textContent = 'Pausa';
@@ -798,7 +808,8 @@ function renderWaitList(players) {
 let T = null;
 function prepareTrain() {
   $('#t-name').value = store.get('sq_name', '');
-  renderCats($('#t-cats'));
+  setSeg('t-level', store.get('sq_level', 'difficile'));
+  renderCats($('#t-cats'), segValue('t-level'));
   showBest();
 }
 function showBest() {
@@ -814,7 +825,8 @@ $('#t-go').addEventListener('click', () => {
   if (!cats.length) { toast('Scegli almeno un argomento'); return; }
   store.set('sq_name', name); store.set('sq_cats', cats);
   const used = store.get('sq_train_used', []);
-  const pick = pickQuestions(+segValue('t-n'), cats, used);
+  const level = segValue('t-level'); store.set('sq_level', level);
+  const pick = pickQuestions(+segValue('t-n'), cats, used, level);
   store.set('sq_train_used', pick.reset ? pick.list.map((q) => q.id) : used.concat(pick.list.map((q) => q.id)));
   T = { name, qs: pick.list, qi: -1, score: 0, correct: 0, time: +segValue('t-time') * 1000, phase: 'q', timer: null, start: 0 };
   document.body.classList.remove('tv');
@@ -948,7 +960,7 @@ $('#r-delete').addEventListener('click', () => {
 
 /* ---------- avvio ---------- */
 (function init() {
-  $('#qcount').textContent = DOMANDE.length + ' domande in ' + Object.keys(CATEGORIE).length + ' categorie';
+  $('#qcount').textContent = ALL.length + ' domande in ' + Object.keys(CATEGORIE).length + ' categorie';
   const code = new URLSearchParams(location.search).get('p');
   if (code) {
     $('#j-code').value = code.toUpperCase().slice(0, 4);

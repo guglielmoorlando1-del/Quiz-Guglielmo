@@ -54,6 +54,12 @@
         <div id="c-teamnames"></div>
       </div>
 
+      <label class="lbl">Livello</label>
+      <div class="seg" id="c-level">
+        <button data-v="facile">Facile</button>
+        <button data-v="misto">Misto</button>
+        <button data-v="difficile" class="on">Difficile</button>
+      </div>
       <label class="lbl">Domande</label>
       <div class="seg" id="c-n">
         <button data-v="10">10</button>
@@ -183,6 +189,12 @@
     <div class="form">
       <label class="lbl">Il tuo nome</label>
       <input id="t-name" maxlength="16" placeholder="Come ti chiami?">
+      <label class="lbl">Livello</label>
+      <div class="seg" id="t-level">
+        <button data-v="facile">Facile</button>
+        <button data-v="misto">Misto</button>
+        <button data-v="difficile" class="on">Difficile</button>
+      </div>
       <label class="lbl">Domande</label>
       <div class="seg" id="t-n">
         <button data-v="10" class="on">10</button>
@@ -229,6 +241,7 @@
 <script src="lib/peerjs.min.js"></script>
 <script src="lib/qrcode.js"></script>
 <script src="domande.js"></script>
+<script src="domande_difficili.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
