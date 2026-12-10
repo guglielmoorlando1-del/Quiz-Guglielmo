@@ -243,3 +243,10 @@ body.tv .big-fb { font-size: 40px; }
 .chatin input { flex: 1; padding: 11px 12px; font-size: 16px; }
 .chatin button { padding: 0 16px; border-radius: 12px; background: var(--gold); color: #1b1300; font-weight: 800; }
 body.tv .msg { font-size: 22px; } body.tv .chatlog { max-height: 340px; }
+
+/* pulsante pronto */
+.big.ready { background: transparent; border: 3px solid var(--ok); color: #bff5d6; margin-bottom: 10px; }
+.big.ready.on { background: var(--ok); color: #05210f; box-shadow: 0 6px 0 #1d7a48; }
+.readyinfo { text-align: center; color: var(--muted); font-weight: 700; margin: 6px 0 10px; min-height: 1.2em; }
+.readyinfo.go { color: var(--gold); font-size: 22px; animation: pulse .5s ease-in-out infinite alternate; }
+.pchip .ok { color: var(--ok); font-weight: 900; }

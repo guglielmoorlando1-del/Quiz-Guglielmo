@@ -234,7 +234,7 @@ $('#c-open').addEventListener('click', () => {
 let H = null; // stato dell'host
 
 function openRoom(settings) {
-  H = { settings, players: new Map(), phase: 'lobby', code: null, peer: null, qs: [], qi: -1, answers: {}, qStart: 0, timer: null, autoT: null, paused: false, reset: false, lastReveal: null, lastEnd: null, chat: [] };
+  H = { settings, players: new Map(), phase: 'lobby', code: null, peer: null, qs: [], qi: -1, answers: {}, qStart: 0, timer: null, autoT: null, paused: false, reset: false, lastReveal: null, lastEnd: null, chat: [], readyT: null, readyLeft: 0 };
   document.body.classList.toggle('tv', settings.tv);
   $('#l-chat .chatin').classList.toggle('hidden', settings.tv);
   renderChat('l-chat', H.chat, 'host');
@@ -263,7 +263,7 @@ function hostChat(fromId, text) {
 }
 setupChat('l-chat', (t) => hostChat('host', t));
 function newPlayer(id, name, conn, isHost) {
-  const p = { id, name, conn, connected: true, isHost: !!isHost, score: 0, correct: 0, team: null };
+  const p = { id, name, conn, connected: true, isHost: !!isHost, score: 0, correct: 0, team: null, ready: false };
   p.team = H.settings.teams.length ? smallestTeam() : null;
   return p;
 }
@@ -312,7 +312,7 @@ function setupHostConn(conn) {
 function sendTo(p, msg) { if (p.conn && p.conn.open) { try { p.conn.send(msg); } catch (e) { /* ignorato */ } } }
 function broadcast(msg) { H.players.forEach((p) => { if (!p.isHost) sendTo(p, msg); }); }
 function playersPublic() {
-  return Array.from(H.players.values()).map((p) => ({ id: p.id, name: p.name, team: p.team, on: p.connected, score: p.score }));
+  return Array.from(H.players.values()).map((p) => ({ id: p.id, name: p.name, team: p.team, on: p.connected, score: p.score, ready: p.ready }));
 }
 function lobbyMsg() { return { t: 'lobby', players: playersPublic(), teams: H.settings.teams, phase: H.phase }; }
 
@@ -349,6 +349,8 @@ function onHostMsg(conn, msg) {
     registerAnswer(p.id, msg.n, msg.c);
   } else if (msg.t === 'chat') {
     hostChat(p.id, msg.text);
+  } else if (msg.t === 'ready' && H.phase === 'lobby') {
+    p.ready = !!msg.v; afterPlayersChange();
   } else if (msg.t === 'leave') {
     if (H.phase === 'lobby') H.players.delete(p.id); else p.connected = false;
     afterPlayersChange();
@@ -356,10 +358,47 @@ function onHostMsg(conn, msg) {
 }
 function afterPlayersChange() {
   if (!H) return;
-  if (H.phase === 'lobby') { renderLobby(); broadcast(lobbyMsg()); }
+  if (H.phase === 'lobby') { renderLobby(); broadcast(lobbyMsg()); checkAllReady(); }
   else if (H.phase === 'question') { renderAnswered(); checkAllAnswered(); }
 }
 
+function checkAllReady() {
+  if (!H || H.phase !== 'lobby') return;
+  const act = Array.from(H.players.values()).filter((p) => p.connected);
+  const ok = act.length >= (H.settings.tv ? 1 : 2) && act.every((p) => p.ready);
+  if (ok && !H.readyT) {
+    H.readyLeft = 5;
+    const tick = () => {
+      if (!H || H.phase !== 'lobby') return;
+      if (H.readyLeft <= 0) { H.readyT = null; startGame(); return; }
+      H.readyT = H.readyT || true;
+      broadcast({ t: 'countdown', s: H.readyLeft });
+      renderReadyInfo();
+      H.readyLeft--;
+      H.readyT = setTimeout(tick, 1000);
+    };
+    tick();
+  } else if (!ok && H.readyT) {
+    clearTimeout(H.readyT); H.readyT = null; H.readyLeft = 0;
+    broadcast({ t: 'countdown', s: -1 });
+    renderReadyInfo();
+  }
+}
+function renderReadyInfo() {
+  const act = Array.from(H.players.values()).filter((p) => p.connected);
+  const r = act.filter((p) => p.ready).length;
+  const info = $('#l-ready');
+  if (H.readyT) { info.textContent = 'Tutti pronti! Si parte tra ' + H.readyLeft + '…'; info.className = 'readyinfo go'; }
+  else { info.textContent = act.length ? r + ' su ' + act.length + ' pronti' : ''; info.className = 'readyinfo'; }
+  const me = H.players.get('host');
+  const btn = $('#l-me-ready');
+  btn.classList.toggle('hidden', !me);
+  if (me) { btn.classList.toggle('on', me.ready); btn.textContent = me.ready ? 'Pronto ✓ (tocca per annullare)' : 'Sono pronto'; }
+}
+$('#l-me-ready').addEventListener('click', () => {
+  const me = H && H.players.get('host'); if (!me || H.phase !== 'lobby') return;
+  me.ready = !me.ready; afterPlayersChange();
+});
 function renderLobby() {
   const list = $('#l-list'); list.textContent = '';
   const ps = Array.from(H.players.values());
@@ -367,12 +406,14 @@ function renderLobby() {
     const c = el('button', 'pchip' + (p.connected ? '' : ' off'));
     if (p.team !== null) { const d = el('span', 'dot'); d.style.background = H.settings.teams[p.team].color; c.appendChild(d); }
     c.appendChild(el('span', null, p.name + (p.isHost ? ' (tu)' : '')));
+    if (p.ready) c.appendChild(el('span', 'ok', '✓'));
     if (H.settings.teams.length) c.addEventListener('click', () => { p.team = (p.team + 1) % H.settings.teams.length; afterPlayersChange(); });
     list.appendChild(c);
   });
   const active = ps.filter((p) => p.connected).length;
   $('#l-count').textContent = active;
   $('#l-start').disabled = active < 1 || (H.settings.tv && active < 1);
+  renderReadyInfo();
 }
 $('#l-start').addEventListener('click', startGame);
 $('#l-share').addEventListener('click', async () => {
@@ -399,7 +440,8 @@ function startGame() {
   const g = groups()[H.settings.group] || { used: [] };
   const pick = pickQuestions(H.settings.n, H.settings.cats, g.used, H.settings.level);
   H.qs = pick.list; H.reset = pick.reset; H.qi = -1;
-  H.players.forEach((p) => { p.score = 0; p.correct = 0; });
+  if (H.readyT) { clearTimeout(H.readyT); H.readyT = null; }
+  H.players.forEach((p) => { p.score = 0; p.correct = 0; p.ready = false; });
   H.paused = false; $('#g-pause').textContent = 'Pausa';
   broadcast({ t: 'start' });
   nextQuestion();
@@ -540,7 +582,7 @@ function saveMatch(rank, teams) {
 $('#e-again').addEventListener('click', () => {
   if (!H) return;
   H.phase = 'lobby'; H.qi = -1;
-  H.players.forEach((p, id) => { if (!p.connected && !p.isHost) H.players.delete(id); });
+  H.players.forEach((p, id) => { if (!p.connected && !p.isHost) H.players.delete(id); p.ready = false; });
   broadcast({ t: 'tolobby' });
   broadcast(lobbyMsg());
   renderLobby();
@@ -720,8 +762,9 @@ $('#j-go').addEventListener('click', () => {
 function joinGame(code, name) {
   if (typeof Peer === 'undefined') { $('#j-status').textContent = 'Connessione assente: riprova.'; return; }
   if (P) leaveGame(true);
-  P = { code, name, id: myPid(), peer: null, conn: null, team: null, teams: [], showText: true, connected: false, ever: false, retries: 0, left: false, cur: null, chat: [] };
+  P = { code, name, id: myPid(), peer: null, conn: null, team: null, teams: [], showText: true, connected: false, ever: false, retries: 0, left: false, cur: null, chat: [], ready: false, counting: false };
   renderChat('w-chat', P.chat, P.id);
+  renderReadyBtn(); $('#w-readyinfo').className = 'readyinfo'; $('#w-readyinfo').textContent = 'Quando tutti sono pronti, la partita parte da sola.';
   $('#j-status').textContent = 'Mi collego…';
   $('#j-go').disabled = true;
   connectPlayer();
@@ -798,13 +841,20 @@ function onPlayerMsg(m) {
       break;
     case 'lobby': {
       const me = m.players.find((x) => x.id === P.id);
-      if (me) P.team = me.team;
+      if (me) { P.team = me.team; P.ready = !!me.ready; renderReadyBtn(); }
+      if (!P.counting) $('#w-readyinfo').textContent = m.players.filter((x) => x.on && x.ready).length + ' su ' + m.players.filter((x) => x.on).length + ' pronti';
       P.teams = m.teams || [];
       renderTeamPick();
       renderWaitList(m.players);
       break;
     }
-    case 'tolobby': show('wait'); break;
+    case 'tolobby': P.ready = false; renderReadyBtn(); show('wait'); break;
+    case 'countdown': {
+      const info = $('#w-readyinfo');
+      if (m.s >= 0) { P.counting = true; info.textContent = 'Tutti pronti! Si parte tra ' + m.s + '…'; info.className = 'readyinfo go'; if (m.s <= 3) beep(); }
+      else { P.counting = false; info.textContent = 'Partenza annullata: qualcuno non è più pronto'; info.className = 'readyinfo'; }
+      break;
+    }
     case 'chat':
       if (m.m && typeof m.m === 'object') {
         P.chat.push({ id: String(m.m.id), name: cleanName(m.m.name) || '?', text: cleanChat(m.m.text) });
@@ -813,7 +863,7 @@ function onPlayerMsg(m) {
         if (m.m.id !== P.id && $('#s-wait').classList.contains('on')) beep();
       }
       break;
-    case 'start': break;
+    case 'start': P.counting = false; P.ready = false; renderReadyBtn(); $('#w-readyinfo').className = 'readyinfo'; break;
     case 'q':
       P.cur = m;
       renderQuestion(m, m.text ? 'play' : 'pad', (c) => { if (P && P.conn && P.conn.open) P.conn.send({ t: 'answer', n: m.n, c }); });
@@ -837,6 +887,17 @@ function onPlayerMsg(m) {
     default: break;
   }
 }
+function renderReadyBtn() {
+  if (!P) return;
+  const b = $('#w-ready');
+  b.classList.toggle('on', !!P.ready);
+  b.textContent = P.ready ? 'Pronto ✓ (tocca per annullare)' : 'Sono pronto';
+}
+$('#w-ready').addEventListener('click', () => {
+  if (!P || !P.conn || !P.conn.open) { toast('Non sei collegato'); return; }
+  P.ready = !P.ready; renderReadyBtn();
+  P.conn.send({ t: 'ready', v: P.ready });
+});
 function renderTeamPick() {
   const box = $('#w-teampick'); box.textContent = '';
   $('#w-teams').classList.toggle('hidden', !P.teams.length);
@@ -853,6 +914,7 @@ function renderWaitList(players) {
     const c = el('span', 'pchip' + (p.on ? '' : ' off') + (p.id === P.id ? ' me' : ''));
     if (p.team !== null && P.teams[p.team]) { const d = el('span', 'dot'); d.style.background = P.teams[p.team].color; c.appendChild(d); }
     c.appendChild(el('span', null, p.name));
+    if (p.ready) c.appendChild(el('span', 'ok', '✓'));
     box.appendChild(c);
   });
 }

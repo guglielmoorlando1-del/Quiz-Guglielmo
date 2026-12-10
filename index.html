@@ -112,7 +112,9 @@
         <h3><span id="l-count">0</span> giocatori</h3>
         <p class="hint" id="l-teamhint"></p>
         <div id="l-list" class="plist"></div>
-        <button class="big primary" id="l-start" disabled>Inizia</button>
+        <p class="readyinfo" id="l-ready"></p>
+        <button class="big ready" id="l-me-ready">Sono pronto</button>
+        <button class="big primary" id="l-start" disabled>Inizia subito</button>
       <div class="chat" id="l-chat">
         <div class="chathead">💬 Chat</div>
         <div class="chatlog"><p class="empty">Nessun messaggio. Rompi il ghiaccio!</p></div>
@@ -145,7 +147,8 @@
         <label class="lbl">Scegli la squadra</label>
         <div class="teampick" id="w-teampick"></div>
       </div>
-      <p class="hint">Aspetta che chi ha creato la partita premi <b>Inizia</b>.</p>
+      <button class="big ready" id="w-ready">Sono pronto</button>
+      <p class="readyinfo" id="w-readyinfo">Quando tutti sono pronti, la partita parte da sola.</p>
       <div id="w-list" class="plist"></div>
       <div class="chat" id="w-chat">
         <div class="chathead">💬 Chat</div>
