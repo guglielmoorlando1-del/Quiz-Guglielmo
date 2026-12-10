@@ -805,9 +805,17 @@ function connectPlayer() {
   try { if (P.peer) P.peer.destroy(); } catch (e) { /* ignorato */ }
   const peer = new Peer(peerOpts());
   P.peer = peer;
-  const timeout = setTimeout(() => { if (P && P.peer === peer && !P.connected) { failOrRetry('Non riesco a collegarmi.'); } }, 15000);
+  P.stage = 'server';
+  const timeout = setTimeout(() => {
+    if (!P || P.peer !== peer || P.connected) return;
+    failOrRetry(P.stage === 'server'
+      ? 'Non riesco a raggiungere il servizio di collegamento: prova a cambiare rete (Wi-Fi/dati) o a disattivare VPN e blocchi.'
+      : 'Partita trovata, ma il collegamento con chi l\'ha creata non riesce: prova a passare tutti sullo stesso Wi-Fi.');
+  }, 25000);
   peer.on('open', () => {
-    const conn = peer.connect(PREFIX + P.code, { reliable: true });
+    P.stage = 'host';
+    if (!P.ever) $('#j-status').textContent = 'Partita trovata, mi collego…';
+    const conn = peer.connect(PREFIX + P.code, { reliable: true, serialization: 'json' });
     P.conn = conn;
     conn.on('open', () => {
       clearTimeout(timeout);
@@ -821,7 +829,7 @@ function connectPlayer() {
     if (!P || P.peer !== peer) return;
     clearTimeout(timeout);
     if (err.type === 'peer-unavailable' && !P.ever) {
-      $('#j-status').textContent = 'Partita non trovata: controlla il codice.';
+      $('#j-status').textContent = 'Partita non trovata: controlla il codice e che il telefono di chi l\'ha creata abbia lo schermo acceso con la sala aperta.';
       $('#j-go').disabled = false;
       try { peer.destroy(); } catch (e) { /* ignorato */ }
       P = null;
@@ -833,7 +841,7 @@ function connectPlayer() {
 function failOrRetry(msg) {
   if (!P || P.left) return;
   if (!P.ever) {
-    $('#j-status').textContent = (msg || 'Collegamento non riuscito.') + ' Riprova.';
+    $('#j-status').textContent = msg || 'Collegamento non riuscito. Riprova.';
     $('#j-go').disabled = false;
     try { P.peer.destroy(); } catch (e) { /* ignorato */ }
     P = null;
