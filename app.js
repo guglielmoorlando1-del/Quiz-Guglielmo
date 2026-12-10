@@ -144,6 +144,34 @@ function fillGroupSelect(sel, withNew) {
   return names;
 }
 
+/* ---------- chat della sala d'attesa ---------- */
+const EMOJI_ONLY = /^(\p{Extended_Pictographic}|\uFE0F|\u200D|\s){1,8}$/u;
+function setupChat(rootId, send) {
+  const root = $('#' + rootId);
+  const form = root.querySelector('.chatin'); const inp = form.querySelector('input');
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const t = inp.value.trim().slice(0, 200);
+    if (!t) return;
+    send(t); inp.value = '';
+  });
+  root.querySelectorAll('.quick button').forEach((b) => b.addEventListener('click', () => send(b.textContent)));
+}
+function renderChat(rootId, list, myId) {
+  const log = $('#' + rootId + ' .chatlog');
+  const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+  log.textContent = '';
+  if (!list.length) { log.appendChild(el('p', 'empty', 'Nessun messaggio. Rompi il ghiaccio!')); return; }
+  list.forEach((m) => {
+    const d = el('div', 'msg' + (m.id === myId ? ' me' : '') + (EMOJI_ONLY.test(m.text) ? ' emoji' : ''));
+    d.appendChild(el('b', null, m.name));
+    d.appendChild(document.createTextNode(m.text));
+    log.appendChild(d);
+  });
+  if (atBottom || (list.length && list[list.length - 1].id === myId)) log.scrollTop = log.scrollHeight;
+}
+function cleanChat(t) { return String(t || '').replace(/\s+/g, ' ').trim().slice(0, 200); }
+
 /* =====================================================================
    CREA PARTITA (host)
    ===================================================================== */
@@ -206,8 +234,10 @@ $('#c-open').addEventListener('click', () => {
 let H = null; // stato dell'host
 
 function openRoom(settings) {
-  H = { settings, players: new Map(), phase: 'lobby', code: null, peer: null, qs: [], qi: -1, answers: {}, qStart: 0, timer: null, autoT: null, paused: false, reset: false, lastReveal: null, lastEnd: null };
+  H = { settings, players: new Map(), phase: 'lobby', code: null, peer: null, qs: [], qi: -1, answers: {}, qStart: 0, timer: null, autoT: null, paused: false, reset: false, lastReveal: null, lastEnd: null, chat: [] };
   document.body.classList.toggle('tv', settings.tv);
+  $('#l-chat .chatin').classList.toggle('hidden', settings.tv);
+  renderChat('l-chat', H.chat, 'host');
   if (!settings.tv) {
     H.players.set('host', newPlayer('host', settings.hostName, null, true));
   }
@@ -220,6 +250,18 @@ function openRoom(settings) {
   startPeer();
   keepAwake();
 }
+function hostChat(fromId, text) {
+  if (!H) return;
+  const t = cleanChat(text); if (!t) return;
+  const p = H.players.get(fromId);
+  if (p) { const now = Date.now(); if (p.lastChat && now - p.lastChat < 700) return; p.lastChat = now; }
+  const m = { id: fromId, name: p ? p.name : 'Schermo', text: t, ts: Date.now() };
+  H.chat.push(m); if (H.chat.length > 60) H.chat.shift();
+  broadcast({ t: 'chat', m });
+  renderChat('l-chat', H.chat, 'host');
+  if (fromId !== 'host' && H.phase === 'lobby') beep();
+}
+setupChat('l-chat', (t) => hostChat('host', t));
 function newPlayer(id, name, conn, isHost) {
   const p = { id, name, conn, connected: true, isHost: !!isHost, score: 0, correct: 0, team: null };
   p.team = H.settings.teams.length ? smallestTeam() : null;
@@ -290,7 +332,7 @@ function onHostMsg(conn, msg) {
       if (H.settings.teams.length && Number.isInteger(msg.team) && msg.team >= 0 && msg.team < H.settings.teams.length) p.team = msg.team;
       H.players.set(id, p);
     }
-    sendTo(p, { t: 'welcome', id: p.id, name: p.name, team: p.team, teams: H.settings.teams, showText: H.settings.showText, n: H.settings.n });
+    sendTo(p, { t: 'welcome', id: p.id, name: p.name, team: p.team, teams: H.settings.teams, showText: H.settings.showText, n: H.settings.n, chat: H.chat });
     // chi rientra a partita in corso riceve lo stato attuale
     if (H.phase === 'question') sendTo(p, questionMsg(!!H.answers[p.id]));
     else if (H.phase === 'reveal' && H.lastReveal) sendTo(p, H.lastReveal);
@@ -305,6 +347,8 @@ function onHostMsg(conn, msg) {
     p.team = msg.team; afterPlayersChange();
   } else if (msg.t === 'answer') {
     registerAnswer(p.id, msg.n, msg.c);
+  } else if (msg.t === 'chat') {
+    hostChat(p.id, msg.text);
   } else if (msg.t === 'leave') {
     if (H.phase === 'lobby') H.players.delete(p.id); else p.connected = false;
     afterPlayersChange();
@@ -676,7 +720,8 @@ $('#j-go').addEventListener('click', () => {
 function joinGame(code, name) {
   if (typeof Peer === 'undefined') { $('#j-status').textContent = 'Connessione assente: riprova.'; return; }
   if (P) leaveGame(true);
-  P = { code, name, id: myPid(), peer: null, conn: null, team: null, teams: [], showText: true, connected: false, ever: false, retries: 0, left: false, cur: null };
+  P = { code, name, id: myPid(), peer: null, conn: null, team: null, teams: [], showText: true, connected: false, ever: false, retries: 0, left: false, cur: null, chat: [] };
+  renderChat('w-chat', P.chat, P.id);
   $('#j-status').textContent = 'Mi collego…';
   $('#j-go').disabled = true;
   connectPlayer();
@@ -738,6 +783,7 @@ function leaveGame(silent) {
   if (!silent) show('home');
 }
 $('#w-leave').addEventListener('click', () => { if (confirm('Uscire dalla partita?')) leaveGame(); });
+setupChat('w-chat', (t) => { if (P && P.conn && P.conn.open) P.conn.send({ t: 'chat', text: t }); else toast('Non sei collegato'); });
 
 function onPlayerMsg(m) {
   if (!P || !m || typeof m !== 'object') return;
@@ -746,6 +792,7 @@ function onPlayerMsg(m) {
       P.id = m.id; P.name = m.name; P.team = m.team; P.teams = m.teams || []; P.showText = m.showText;
       $('#j-go').disabled = false;
       $('#w-hello').textContent = 'Ciao ' + P.name + '!';
+      if (Array.isArray(m.chat)) { P.chat = m.chat.slice(-60); renderChat('w-chat', P.chat, P.id); }
       renderTeamPick();
       if (!$('#s-game').classList.contains('on') && !$('#s-end').classList.contains('on')) show('wait');
       break;
@@ -758,6 +805,14 @@ function onPlayerMsg(m) {
       break;
     }
     case 'tolobby': show('wait'); break;
+    case 'chat':
+      if (m.m && typeof m.m === 'object') {
+        P.chat.push({ id: String(m.m.id), name: cleanName(m.m.name) || '?', text: cleanChat(m.m.text) });
+        if (P.chat.length > 60) P.chat.shift();
+        renderChat('w-chat', P.chat, P.id);
+        if (m.m.id !== P.id && $('#s-wait').classList.contains('on')) beep();
+      }
+      break;
     case 'start': break;
     case 'q':
       P.cur = m;
