@@ -263,25 +263,32 @@ function svg(tag, attrs, text) {
   if (text !== undefined) e.textContent = text;
   return e;
 }
-function drawWheel(g, special, r, labels) {
+function drawWheel(g, special, r, labels, mult) {
   g.textContent = '';
-  const n = SLOTS.length; const step = 360 / n;
+  const n = SLOTS.length; const step = 360 / n; const k = mult || 1;
   for (let i = 0; i < n; i++) {
     const s = slotAt(i, special);
     const a0 = (i * step - 90) * Math.PI / 180; const a1 = ((i + 1) * step - 90) * Math.PI / 180;
     const fill = s.k === 'bank' ? '#141414' : s.k === 'pass' ? '#f4f4f4' : s.k === 'jolly' ? '#7b2ff2' : s.k === 'radd' ? '#ffc93c' : s.k === 'sorp' ? '#ff4fa3' : SLOT_COLORS[i % SLOT_COLORS.length];
-    g.appendChild(svg('path', { d: `M0,0 L${(r * Math.cos(a0)).toFixed(2)},${(r * Math.sin(a0)).toFixed(2)} A${r},${r} 0 0 1 ${(r * Math.cos(a1)).toFixed(2)},${(r * Math.sin(a1)).toFixed(2)} Z`, fill, stroke: '#fff7', 'stroke-width': '0.6' }));
+    g.appendChild(svg('path', { d: `M0,0 L${(r * Math.cos(a0)).toFixed(2)},${(r * Math.sin(a0)).toFixed(2)} A${r},${r} 0 0 1 ${(r * Math.cos(a1)).toFixed(2)},${(r * Math.sin(a1)).toFixed(2)} Z`, fill, stroke: '#ffffff55', 'stroke-width': '0.7', class: 'slice' }));
     if (!labels) continue;
-    const t = svg('text', { class: 'slott' + (s.k !== 'val' ? ' sp' : '') + (s.k === 'pass' || s.k === 'radd' ? ' dark' : ''), transform: `rotate(${i * step + step / 2}) translate(0,${-r + 6}) rotate(90)`, x: 0, y: 0 });
-    const lab = slotLabel(s);
+    const t = svg('text', { class: 'slott' + (s.k !== 'val' ? ' sp' : '') + (s.k === 'pass' || s.k === 'radd' ? ' dark' : ''), transform: `rotate(${i * step + step / 2}) translate(0,${-r + 7}) rotate(90)`, x: 0, y: 0 });
+    const lab = s.k === 'val' ? String(s.v * k) : slotLabel(s);
     t.textContent = lab;
-    t.setAttribute('font-size', s.k === 'val' ? (lab.length > 3 ? 8.6 : 10) : 6.2);
+    t.setAttribute('font-size', s.k === 'val' ? (lab.length > 3 ? 8.4 : 10.5) : 6.2);
     g.appendChild(t);
   }
-  g.appendChild(svg('circle', { r, fill: 'none', stroke: '#ffd76a', 'stroke-width': '3' }));
+  // perni di metallo sul bordo, tra uno spicchio e l'altro: sono loro a far scattare la linguetta
   for (let i = 0; i < n; i++) {
     const a = (i * step - 90) * Math.PI / 180;
-    g.appendChild(svg('circle', { cx: ((r + 0.2) * Math.cos(a)).toFixed(2), cy: ((r + 0.2) * Math.sin(a)).toFixed(2), r: 1.8, fill: '#fff' }));
+    g.appendChild(svg('circle', { cx: ((r - 2.6) * Math.cos(a)).toFixed(2), cy: ((r - 2.6) * Math.sin(a)).toFixed(2), r: labels ? 1.9 : 1.6, class: 'peg' }));
+  }
+}
+function drawBulbs(g, r, n) {
+  g.textContent = '';
+  for (let i = 0; i < n; i++) {
+    const a = (i * 360 / n - 90) * Math.PI / 180;
+    g.appendChild(svg('circle', { cx: (r * Math.cos(a)).toFixed(2), cy: (r * Math.sin(a)).toFixed(2), r: 2.5, class: 'bulb b' + (i % 2) }));
   }
 }
 /* Animazione: tutti i dispositivi ricevono gli stessi angoli di partenza e arrivo e la stessa durata,
@@ -290,6 +297,10 @@ const W = { id: '', from: 0, to: 0, dur: 0, t0: 0, frame: 0, angle: 0, lastSlot:
 function wheelAngle(a) {
   W.angle = a;
   $('#wheel-rot').setAttribute('transform', `rotate(${a.toFixed(2)})`);
+  // linguetta: un perno appena passato la spinge di lato, poi torna al centro
+  const ph = mod(a, 15); const moving = wheelSpinning();
+  const defl = moving && ph < 6 ? 26 * (1 - ph / 6) : 0;
+  $('#flap').setAttribute('transform', `rotate(${(-defl).toFixed(1)} 0 -118)`);
   if (W.sound) {
     const slot = Math.floor(mod(-a, 360) / 15);
     if (slot !== W.lastSlot) { if (W.lastSlot >= 0) sfx('tick'); W.lastSlot = slot; }
@@ -304,6 +315,7 @@ function spinWheel(sp, sound) {
     const t = Math.min(1, (performance.now() - W.t0) / W.dur);
     wheelAngle(W.from + (W.to - W.from) * ease(t));
     if (t < 1) W.frame = requestAnimationFrame(frame);
+    else if (V.s && V.s.phase !== 'spin') $('#s-game').classList.remove('spinning'); // ruota ferma: torna il tabellone
   };
   if (performance.now() - W.t0 >= W.dur) wheelAngle(W.to); else frame();
 }
@@ -321,7 +333,9 @@ function render(s) {
   if (s.phase === 'end') { renderEnd(s); return; }
   if (!onScreen('game')) show('game');
   document.body.classList.toggle('special', !!s.special);
-  if (V.special !== s.special) { V.special = s.special; drawWheel($('#wheel-rot'), s.special, 100, true); wheelAngle(s.wheel.a); }
+  const wk = (s.special ? 1 : 0) + ':' + (s.mult || 1);
+  if (V.special !== wk) { V.special = wk; drawWheel($('#wheel-rot'), s.special, 100, true, s.mult || 1); wheelAngle(s.wheel.a); }
+  $('#s-game').classList.toggle('double', (s.mult || 1) > 1);
   renderHeader(s);
   renderBoard(s, prev);
   renderPlayers(s);
@@ -339,7 +353,7 @@ function render(s) {
 }
 function renderHeader(s) {
   const r = s.round;
-  $('#g-round').textContent = r.kind === 'rapida' ? 'Rapida' : 'Manche ' + r.n + ' di ' + s.classics;
+  $('#g-round').textContent = r.kind === 'rapida' ? 'Rapida' : 'Manche ' + r.n + ' di ' + s.classics + ((s.mult || 1) > 1 ? ' · valori ×2' : '');
   $('#g-cat').textContent = r.cat;
   const used = $('#g-used'); used.textContent = '';
   Array.from(VOWELS + CONSONANTS).sort().forEach((l) => {
@@ -385,18 +399,50 @@ function renderBoard(s, prev) {
   });
   V.board = text;
 }
+const AV_COLORS = ['#e8484d', '#2f7be5', '#f29b1f', '#2db36b', '#9b59d0', '#18b5c9', '#ff4fa3', '#c9a227', '#5a6ff0', '#e0632b', '#1fa58f', '#b0479b'];
+function avColor(id) { let h = 0; for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return AV_COLORS[h % AV_COLORS.length]; }
+// cifre che salgono o scendono a scatti, come su un tabellone luminoso
+function countTo(node, to) {
+  const from = +(node.dataset.v || 0);
+  node.dataset.v = to;
+  if (from === to || document.hidden) { node.textContent = money(to); return; }
+  const t0 = performance.now(); const dur = 700;
+  const step = () => {
+    if (+node.dataset.v !== to) return;
+    const t = Math.min(1, (performance.now() - t0) / dur);
+    node.textContent = money(from + (to - from) * (1 - Math.pow(1 - t, 3)));
+    if (t < 1) requestAnimationFrame(step); else node.classList.toggle('up', to > from);
+  };
+  node.classList.remove('up'); step();
+}
 function renderPlayers(s) {
-  const box = $('#g-players'); box.textContent = '';
+  const box = $('#g-players');
+  const ids = s.players.map((p) => p.id).join(',');
+  if (box.dataset.ids !== ids || !box.nodes) { box.dataset.ids = ids; box.textContent = ''; box.nodes = new Map(); }
   s.players.forEach((p) => {
-    const d = el('div', 'pl' + (p.id === s.turn ? ' turn' : '') + (p.on ? '' : ' off') + (p.id === V.me ? ' me' : '')
-      + (s.rap && s.rap.out.includes(p.id) ? ' out' : '') + (s.rap && s.rap.booked === p.id ? ' turn' : ''));
-    const top = el('div', 'pn', p.name);
-    if (p.jolly) top.appendChild(el('span', 'jl', '★'.repeat(p.jolly)));
-    d.appendChild(top);
-    d.appendChild(el('div', 'pb', money(p.bank)));
-    d.appendChild(el('div', 'pt', 'Totale ' + money(p.total)));
-    box.appendChild(d);
+    let d = box.nodes.get(p.id);
+    if (!d) {
+      d = el('div', 'pl'); box.nodes.set(p.id, d);
+      const av = el('div', 'av', (p.name || '?').slice(0, 1).toUpperCase()); av.style.background = avColor(p.id);
+      const info = el('div', 'pi');
+      info.append(el('div', 'pn'), el('div', 'pb'), el('div', 'pt'));
+      d.append(av, info); box.appendChild(d);
+    }
+    d.className = 'pl' + (p.id === s.turn || (s.rap && s.rap.booked === p.id) ? ' turn' : '') + (p.on ? '' : ' off') + (p.id === V.me ? ' me' : '')
+      + (s.rap && s.rap.out.includes(p.id) ? ' out' : '');
+    const pn = d.querySelector('.pn'); pn.textContent = p.name;
+    if (p.jolly) pn.appendChild(el('span', 'jl', '★'.repeat(p.jolly)));
+    countTo(d.querySelector('.pb'), p.bank);
+    d.querySelector('.pt').textContent = 'Totale ' + money(p.total);
   });
+}
+const SPLASH = { bank: 'BANCAROTTA!', pass: 'PASSA!', jolly: 'JOLLY!', radd: 'RADDOPPIO!', sorp: 'SORPRESA!', vocali: 'SOLO VOCALI!', win: 'RISOLTO!', book: 'PRENOTATO!' };
+function splash(x, sub) {
+  const e = $('#splash');
+  e.textContent = ''; e.append(el('b', null, SPLASH[x] || x)); if (sub) e.append(el('small', null, sub));
+  e.className = 'splash ' + x;
+  void e.offsetWidth; e.classList.add('go');
+  ui.once('splash', 1700, () => { e.className = 'splash hidden'; });
 }
 function renderMsg(s) {
   const m = s.msg || { t: '' };
@@ -406,6 +452,8 @@ function renderMsg(s) {
   if (m.id && m.id !== V.msgId) {
     const first = !V.msgId; V.msgId = m.id;
     if (first) return;
+    if (m.x && m.x !== 'win' && (V.tv || m.who === V.me || m.x === 'vocali')) splash(m.x, m.who && m.who !== V.me ? nameOf(s, m.who) : '');
+    if (m.x === 'win' || m.x === 'bank') { const f = $('.boardframe'); f.classList.remove('party', 'alarm'); void f.offsetWidth; f.classList.add(m.x === 'win' ? 'party' : 'alarm'); ui.once('party', 3200, () => f.classList.remove('party', 'alarm')); }
     if (V.tv || m.who === V.me || m.k === 'win') {
       if (m.k === 'ok') sfx('ding', m.n); else if (m.k === 'ko') sfx('ko'); else if (m.k === 'bank') sfx('bank');
       else if (m.k === 'win') sfx('win'); else if (m.k === 'jolly') sfx('jolly'); else if (m.k === 'book') sfx('book');
@@ -426,7 +474,7 @@ function renderTimer(s) {
   };
   tick();
 }
-function panel(id) { ['k-wait', 'k-main', 'k-keys', 'k-solve', 'k-jolly', 'k-book'].forEach((k) => $('#' + k).classList.toggle('hidden', k !== id)); }
+function panel(id) { ['k-wait', 'k-main', 'k-keys', 'k-solve', 'k-jolly', 'k-book'].forEach((k) => $('#' + k).classList.toggle('hidden', k !== id)); $('#s-game').classList.toggle('bigctl', id === 'k-keys' || id === 'k-solve'); }
 function waitText(t) { panel('k-wait'); $('#k-wait').textContent = t; }
 function renderControls(s) {
   const me = meIn(s);
@@ -506,7 +554,7 @@ function openSolve(s) {
 function renderOverlays(s, prev) {
   const intro = $('#intro');
   if (s.phase === 'intro') {
-    $('#intro-k').textContent = s.round.kind === 'rapida' ? 'Rapida · in palio ' + money(s.round.prize) : 'Manche ' + s.round.n + ' di ' + s.classics;
+    $('#intro-k').textContent = s.round.kind === 'rapida' ? 'Rapida · in palio ' + money(s.round.prize) : (s.mult || 1) > 1 ? 'Ultima manche · valori doppi!' : 'Manche ' + s.round.n + ' di ' + s.classics;
     $('#intro-t').textContent = s.round.kind === 'rapida' ? 'Prenota per primo!' : (s.turn ? 'Comincia ' + nameOf(s, s.turn) : 'Si gira!');
     $('#intro-c').textContent = 'Categoria: ' + s.round.cat;
     intro.classList.remove('hidden');
@@ -515,10 +563,12 @@ function renderOverlays(s, prev) {
   if (s.phase === 'rend' && s.rend) {
     const R = s.rend;
     $('#rend-t').textContent = R.winner ? (R.winner === V.me ? 'Hai indovinato!' : nameOf(s, R.winner) + ' ha indovinato!') : 'Nessuno ha indovinato';
-    $('#rend-p').textContent = R.phrase;
+    const rp = $('#rend-p'); rp.textContent = '';
+    R.phrase.split(' ').forEach((w) => { const wd = el('span', 'rw'); Array.from(w).forEach((c, i) => { const t = el('i', null, c); t.style.animationDelay = (i * 40) + 'ms'; wd.appendChild(t); }); rp.appendChild(wd); });
     const list = $('#rend-list'); list.textContent = '';
     if (R.winner) {
-      const row = el('div', 'rrow win'); row.append(el('span', null, nameOf(s, R.winner)), el('b', null, '+ ' + money(R.gain))); list.appendChild(row);
+      const row = el('div', 'rrow win'); const g = el('b'); row.append(el('span', null, '🏆 ' + nameOf(s, R.winner)), g); list.appendChild(row);
+      g.dataset.v = 0; countTo(g, R.gain);
     }
     s.players.slice().sort((a, b) => b.total - a.total).forEach((p, i) => {
       const row = el('div', 'rrow' + (p.id === V.me ? ' me' : ''));
@@ -684,7 +734,7 @@ $('#c-open').addEventListener('click', () => {
 
 function newState(settings) {
   return { v: 0, op: 0, game: '', phase: 'lobby', ri: -1, nRounds: 0, classics: settings.rounds, special: settings.special,
-    round: null, turn: null, slot: null, wheel: { a: 0, sp: null }, msg: null, rap: null, rend: null, end: null, cd: 0 };
+    round: null, turn: null, slot: null, mult: 1, wheel: { a: 0, sp: null }, msg: null, rap: null, rend: null, end: null, cd: 0 };
 }
 function newHost(settings) {
   return { settings, code: null, peer: null, peerOpenAt: 0, keepCode: false, players: new Map(), S: newState(settings),
@@ -800,7 +850,7 @@ function push(bump) {
   saveHost(true); // subito: se la pagina si chiude di colpo, la copia salvata è già quella giusta
 }
 function sendState(p) { if (H && !p.isHost) sendTo(p, { t: 'st', s: pub() }); }
-function say(t, k, who, n) { H.S.msg = { id: randId(), t, k: k || 'info', who: who || null, n: n || 0 }; }
+function say(t, k, who, n, x) { H.S.msg = { id: randId(), t, k: k || 'info', who: who || null, n: n || 0, x: x || '' }; }
 function setPhase(ph) { H.S.phase = ph; H.S.op++; }
 
 /* --- timer unico della partita: alla scadenza decide la fase in cui ci si trova --- */
@@ -879,6 +929,7 @@ function nextRound() {
   const r = H.list[S.ri];
   H.secret = r.text; H.rpos = [];
   S.round = { kind: r.kind, n: r.n, cat: r.cat, board: maskLetters(r.text, ''), used: '', prize: r.prize || 0 };
+  S.mult = r.kind === 'classica' && r.n === S.classics && S.classics >= 3 ? 2 : 1; // ultima manche: valori doppi
   H.players.forEach((p) => { p.bank = 0; });
   S.slot = null; S.rend = null; S.rap = null; S.msg = null;
   S.turn = r.kind === 'classica' ? firstPlayer(r.n) : null;
@@ -908,6 +959,7 @@ function beginRound() {
 }
 
 /* --- manche classica --- */
+function mult() { return H.S.mult || 1; }
 function pname(id) { const p = H.players.get(id); return p ? p.name : '?'; }
 function cur() { return H.players.get(H.S.turn) || null; }
 function setTurn(id, text) {
@@ -968,14 +1020,14 @@ function land(idx) {
   const S = H.S; const p = cur();
   if (!p) { passTurn(); return; }
   const s = slotAt(idx, S.special);
-  S.slot = { i: idx, k: s.k, v: s.v || 0 };
+  S.slot = { i: idx, k: s.k, v: (s.v || 0) * mult() };
   switch (s.k) {
-    case 'val': say(p.name + ': ' + money(s.v) + '! Scegli una consonante', 'info', p.id); break;
-    case 'radd': say(p.name + ': Raddoppio! Se la consonante c\'è, il montepremi raddoppia', 'jolly', p.id); break;
-    case 'sorp': say(p.name + ': Sorpresa! Il valore della lettera si scopre dopo', 'jolly', p.id); break;
-    case 'bank': p.bank = 0; say('Bancarotta! ' + p.name + ' perde il montepremi della manche', 'bank', p.id); loseTurn('bank'); return;
-    case 'pass': say('Passa! ' + p.name + ' perde il turno', 'ko', p.id); loseTurn('pass'); return;
-    case 'jolly': p.jolly = Math.min(2, p.jolly + 1); say(p.name + ' vince un Jolly! Gira ancora', 'jolly', p.id); setTurn(p.id); return;
+    case 'val': say(p.name + ': ' + money(s.v * mult()) + '! Scegli una consonante', 'info', p.id); break;
+    case 'radd': say(p.name + ': Raddoppio! Se la consonante c\'è, il montepremi raddoppia', 'jolly', p.id, 0, 'radd'); break;
+    case 'sorp': say(p.name + ': Sorpresa! Il valore della lettera si scopre dopo', 'jolly', p.id, 0, 'sorp'); break;
+    case 'bank': p.bank = 0; say('Bancarotta! ' + p.name + ' perde il montepremi della manche', 'bank', p.id, 0, 'bank'); loseTurn('bank'); return;
+    case 'pass': say('Passa! ' + p.name + ' perde il turno', 'ko', p.id, 0, 'pass'); loseTurn('pass'); return;
+    case 'jolly': p.jolly = Math.min(2, p.jolly + 1); say(p.name + ' vince un Jolly! Gira ancora', 'jolly', p.id, 0, 'jolly'); setTurn(p.id); return;
     default: break;
   }
   setPhase('cons');
@@ -995,12 +1047,14 @@ function callLetter(p, l, vowel) {
   if (!vowel) {
     const s = S.slot || { k: 'val', v: 0 };
     if (s.k === 'val') gain = s.v * n;
-    else if (s.k === 'sorp') { const v = SORPRESA[rnd(SORPRESA.length)]; gain = v * n; extra = ' (Sorpresa: ' + money(v) + ' a lettera)'; }
-    else if (s.k === 'radd') { gain = Math.max(p.bank, 500 * n); extra = ' (Raddoppio!)'; }
+    else if (s.k === 'sorp') { const v = SORPRESA[rnd(SORPRESA.length)] * mult(); gain = v * n; extra = ' (Sorpresa: ' + money(v) + ' a lettera)'; }
+    else if (s.k === 'radd') { gain = Math.max(p.bank, 500 * mult() * n); extra = ' (Raddoppio!)'; }
     p.bank += gain;
   }
-  say((n === 1 ? 'C\'è una ' : 'Ci sono ' + n + ' ') + l + '!' + (gain ? ' +' + money(gain) + extra : ''), 'ok', p.id, n);
-  if (!hidden(H.secret, r.used).length) { roundWin(p); return; }
+  const left = hidden(H.secret, r.used);
+  const onlyVow = left.length && !left.some((x) => CONSONANTS.includes(x)) && hidden(H.secret, r.used.slice(0, -1)).some((x) => CONSONANTS.includes(x));
+  say((n === 1 ? 'C\'è una ' : 'Ci sono ' + n + ' ') + l + '!' + (gain ? ' +' + money(gain) + extra : '') + (onlyVow ? ' · Restano solo vocali!' : ''), 'ok', p.id, n, onlyVow ? 'vocali' : '');
+  if (!left.length) { roundWin(p); return; }
   setTurn(p.id);
 }
 function trySolve(p, text) {
@@ -1035,7 +1089,7 @@ function roundWin(p) {
   r.board = H.secret;
   S.rend = { winner: p.id, gain, phrase: H.secret };
   S.turn = null; if (S.rap) S.rap.booked = null;
-  say(p.name + ' ha indovinato! +' + money(gain), 'win', p.id);
+  say(p.name + ' ha indovinato! +' + money(gain), 'win', p.id, 0, 'win');
   setPhase('rend');
   startTimer(REND_MS, false);
   push();
@@ -1065,7 +1119,7 @@ function rapStep() {
 function book(p) {
   const S = H.S;
   S.rap.booked = p.id;
-  say(p.name + ' ha prenotato!', 'book', p.id);
+  say(p.name + ' ha prenotato!', 'book', p.id, 0, 'book');
   setPhase('rsolve');
   startTimer(RAP_SOLVE, true);
   push();
@@ -1599,7 +1653,8 @@ function onPlayerMsg(m) {
 /* ================================================================ 8. avvio */
 (function init() {
   drawWheel($('#logo-wheel'), true, 46, false);
-  drawWheel($('#wheel-rot'), true, 100, true); V.special = true;
+  drawWheel($('#wheel-rot'), true, 100, true, 1); V.special = '1:1';
+  drawBulbs($('#bulbs'), 106, 24); drawBulbs($('#logo-bulbs'), 49, 16);
   const code = QS.get('p');
   const mark = tabMark.get();
   const hs = store.get(KEY.host, null);

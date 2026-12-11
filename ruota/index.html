@@ -18,12 +18,20 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<svg class="defs" width="0" height="0" aria-hidden="true" focusable="false">
+          <defs >
+            <radialGradient id="g-gloss" cx="35%" cy="28%" r="80%"><stop offset="0" stop-color="#fff" stop-opacity=".38"></stop><stop offset=".45" stop-color="#fff" stop-opacity=".05"></stop><stop offset="1" stop-color="#000" stop-opacity=".35"></stop></radialGradient>
+            <linearGradient id="g-rim" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff2b0"></stop><stop offset=".35" stop-color="#e2a521"></stop><stop offset=".6" stop-color="#ffe17a"></stop><stop offset="1" stop-color="#9a6a0c"></stop></linearGradient>
+            <radialGradient id="g-hub" cx="40%" cy="35%" r="70%"><stop offset="0" stop-color="#fffbe6"></stop><stop offset=".5" stop-color="#ffd24d"></stop><stop offset="1" stop-color="#b07a10"></stop></radialGradient>
+            <linearGradient id="g-flap" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#b8860b"></stop><stop offset=".5" stop-color="#fff1a8"></stop><stop offset="1" stop-color="#b8860b"></stop></linearGradient>
+          </defs>
+</svg>
 <div id="app">
 
   <!-- HOME -->
   <section class="screen" id="s-home">
     <div class="brand">
-      <svg class="logo" viewBox="-50 -50 100 100" aria-hidden="true"><g id="logo-wheel"></g><circle r="9" class="hub"></circle><path d="M0,-49 l-6,-1 6,11 6,-11z" class="pin"></path></svg>
+      <svg class="logo" viewBox="-60 -62 120 122" aria-hidden="true"><g id="logo-wheel"></g><circle r="46" class="gloss"></circle><circle r="49" class="rim"></circle><g id="logo-bulbs"></g><circle r="10" class="hub"></circle><path d="M0,-50 l-7,-9 h14z" class="pin"></path></svg>
       <h1>La Ruota <span>di Rino</span></h1>
       <p class="tag">Gira la ruota, chiama le lettere, indovina la frase</p>
     </div>
@@ -137,10 +145,18 @@
       <button id="g-quit" class="quit" aria-label="Esci">✕</button>
     </header>
     <div class="stage">
-      <div class="boardwrap"><div id="board" class="board" aria-live="polite"></div><div id="g-used" class="used" aria-label="Lettere già chiamate"></div></div>
+      <div class="boardwrap"><div class="boardframe"><div class="marquee" aria-hidden="true"></div><div id="board" class="board" aria-live="polite"></div></div><div id="g-used" class="used" aria-label="Lettere già chiamate"></div></div>
       <div class="wheelbox" id="wheelbox">
-        <svg id="wheel" viewBox="-110 -110 220 220" role="img" aria-label="Ruota"><g id="wheel-rot"></g><circle r="17" class="hub"></circle><text id="hub-t" class="hubt" y="5">RINO</text></svg>
-        <div class="pointer" aria-hidden="true"></div>
+        <svg id="wheel" viewBox="-124 -128 248 252" role="img" aria-label="Ruota">
+
+          <circle r="117" class="base"></circle>
+          <g id="wheel-rot"></g>
+          <circle r="100" class="gloss"></circle>
+          <circle r="106" class="rim"></circle>
+          <g id="bulbs"></g>
+          <circle r="22" class="hub"></circle><circle r="15" class="hub2"></circle><text id="hub-t" class="hubt" y="4">RINO</text>
+          <path id="flap" class="flap" d="M-8,-124 h16 l-8,22 z"></path><circle cx="0" cy="-118" r="3.2" class="flappin"></circle>
+        </svg>
       </div>
     </div>
     <div class="msgrow"><div id="g-msg" class="msg" role="status" aria-live="polite"></div><div id="g-timer" class="tbar hidden"><i></i></div></div>
@@ -171,6 +187,7 @@
       <div id="k-book" class="kbook hidden"><button class="act book" id="b-book">PRENOTA!</button></div>
     </div>
 
+    <div id="splash" class="splash hidden" aria-hidden="true"></div>
     <div id="intro" class="overlay hidden"><div class="introbox"><p id="intro-k"></p><h2 id="intro-t"></h2><p id="intro-c" class="cat"></p></div></div>
     <div id="rend" class="overlay hidden"><div class="rendbox"><h2 id="rend-t"></h2><p id="rend-p" class="phrase"></p><div id="rend-list" class="rlist"></div><p class="hint" id="rend-h"></p><button class="big primary hidden" id="rend-next">Prossima manche</button></div></div>
   </section>
