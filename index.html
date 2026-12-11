@@ -4,10 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0b1530">
+<meta name="description" content="Quiz a risposta multipla da giocare in compagnia: ognuno risponde dal proprio telefono.">
 <title>Quiz by Ebriel</title>
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icona.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="icona.svg">
+<link rel="apple-touch-icon" href="icona-180.png">
 <link rel="preconnect" href="https://0.peerjs.com" crossorigin>
 <link rel="stylesheet" href="style.css">
 </head>
@@ -33,15 +34,13 @@
 
   <!-- CREA PARTITA -->
   <section class="screen" id="s-create">
-    <header class="bar"><button class="back" data-go="home">‹</button><h2>Nuova partita</h2></header>
+    <header class="bar"><button class="back" data-go="home" aria-label="Indietro">‹</button><h2>Nuova partita</h2></header>
     <div class="form">
-      <label class="lbl">Gruppo (per la classifica)</label>
-      <div class="row">
-        <select id="c-group"></select>
-      </div>
-      <input id="c-newgroup" class="hidden" placeholder="Nome del gruppo, es. Famiglia" maxlength="30">
+      <label class="lbl" for="c-group">Gruppo (per la classifica)</label>
+      <select id="c-group"></select>
+      <input id="c-newgroup" class="hidden" placeholder="Nome del gruppo, es. Famiglia" maxlength="24" aria-label="Nome del nuovo gruppo">
 
-      <label class="lbl">Modalità</label>
+      <p class="lbl">Modalità</p>
       <div class="seg" id="c-mode">
         <button data-v="solo" class="on">Tutti contro tutti</button>
         <button data-v="teams">A squadre</button>
@@ -55,13 +54,14 @@
         <div id="c-teamnames"></div>
       </div>
 
-      <label class="lbl">Livello</label>
+      <p class="lbl">Livello</p>
       <div class="seg" id="c-level">
         <button data-v="facile">Facile</button>
         <button data-v="misto">Misto</button>
         <button data-v="difficile" class="on">Difficile</button>
       </div>
-      <label class="lbl">Domande</label>
+
+      <p class="lbl">Domande</p>
       <div class="seg" id="c-n">
         <button data-v="10">10</button>
         <button data-v="20" class="on">20</button>
@@ -69,7 +69,7 @@
         <button data-v="40">40</button>
       </div>
 
-      <label class="lbl">Tempo per risposta</label>
+      <p class="lbl">Tempo per risposta</p>
       <div class="seg" id="c-time">
         <button data-v="10">10 s</button>
         <button data-v="15" class="on">15 s</button>
@@ -77,27 +77,30 @@
         <button data-v="30">30 s</button>
       </div>
 
-      <label class="lbl">Argomenti</label>
+      <p class="lbl">Argomenti</p>
       <div class="chips" id="c-cats"></div>
 
-      <label class="lbl">Questo dispositivo</label>
+      <p class="lbl">Questo dispositivo</p>
       <div class="seg" id="c-screen">
         <button data-v="play" class="on">Gioco anch'io</button>
         <button data-v="tv">È la TV / schermo grande</button>
       </div>
-      <p class="hint" id="c-screenhint">Le domande si vedono su ogni telefono. Tu giochi da qui.</p>
+      <p class="hint" id="c-screenhint"></p>
       <div id="c-tvopts" class="hidden">
         <label class="check"><input type="checkbox" id="c-textphones"> Mostra la domanda anche sui telefoni (per chi gioca da casa sua)</label>
       </div>
-      <input id="c-hostname" placeholder="Il tuo nome" maxlength="16">
+      <div id="c-hostname-wrap" class="field">
+        <label class="lbl" for="c-hostname">Il tuo nome</label>
+        <input id="c-hostname" placeholder="Come ti chiami?" maxlength="16" autocomplete="nickname">
+      </div>
 
       <button class="big primary" id="c-open">Apri la sala</button>
     </div>
   </section>
 
-  <!-- SALA D'ATTESA (HOST) -->
+  <!-- SALA D'ATTESA (chi crea la partita) -->
   <section class="screen" id="s-lobby">
-    <header class="bar"><button class="back" id="l-close">‹</button><h2>Sala d'attesa</h2></header>
+    <header class="bar"><button class="back" id="l-close" aria-label="Chiudi la sala">‹</button><h2>Sala d'attesa</h2></header>
     <div class="lobby">
       <div class="codebox">
         <p>Entrate su <b id="l-site"></b> con il codice</p>
@@ -110,52 +113,52 @@
         <p class="status" id="l-status">Collegamento in corso…</p>
       </div>
       <div class="players">
-        <h3><span id="l-count">0</span> giocatori</h3>
+        <h3 id="l-count">Nessun giocatore</h3>
         <p class="hint" id="l-teamhint"></p>
         <div id="l-list" class="plist"></div>
         <p class="readyinfo" id="l-ready"></p>
         <button class="big ready" id="l-me-ready">Sono pronto</button>
         <button class="big primary" id="l-start" disabled>Inizia subito</button>
-      <div class="chat" id="l-chat">
-        <div class="chathead">💬 Chat</div>
-        <div class="chatlog"><p class="empty">Nessun messaggio. Rompi il ghiaccio!</p></div>
-        <div class="quick"><button>👋</button><button>😂</button><button>🔥</button><button>👏</button><button>😱</button><button>🤞</button></div>
-        <form class="chatin"><input type="text" maxlength="200" placeholder="Scrivi un messaggio…" autocomplete="off" enterkeyhint="send"><button type="submit">Invia</button></form>
-      </div>
+        <div class="chat" id="l-chat">
+          <div class="chathead">💬 Chat</div>
+          <div class="chatlog" aria-live="polite"></div>
+          <div class="quick"><button>👋</button><button>😂</button><button>🔥</button><button>👏</button><button>😱</button><button>🤞</button></div>
+          <form class="chatin"><input type="text" maxlength="200" placeholder="Scrivi un messaggio…" autocomplete="off" enterkeyhint="send" aria-label="Messaggio"><button type="submit">Invia</button></form>
+        </div>
       </div>
     </div>
   </section>
 
   <!-- ENTRA -->
   <section class="screen" id="s-join">
-    <header class="bar"><button class="back" data-go="home">‹</button><h2>Entra in partita</h2></header>
+    <header class="bar"><button class="back" data-go="home" aria-label="Indietro">‹</button><h2>Entra in partita</h2></header>
     <div class="form">
-      <label class="lbl">Codice della partita</label>
-      <input id="j-code" class="codein" maxlength="4" autocapitalize="characters" autocomplete="off" placeholder="ABCD">
-      <label class="lbl">Il tuo nome</label>
-      <input id="j-name" maxlength="16" placeholder="Come ti chiami?">
+      <label class="lbl" for="j-code">Codice della partita</label>
+      <input id="j-code" class="codein" maxlength="4" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="ABCD">
+      <label class="lbl" for="j-name">Il tuo nome</label>
+      <input id="j-name" maxlength="16" placeholder="Come ti chiami?" autocomplete="nickname" enterkeyhint="go">
       <button class="big primary" id="j-go">Entra</button>
-      <p class="status" id="j-status"></p>
+      <p class="status" id="j-status" aria-live="polite"></p>
     </div>
   </section>
 
   <!-- ATTESA GIOCATORE -->
   <section class="screen" id="s-wait">
-    <header class="bar"><button class="back" id="w-leave">‹</button><h2>Sei dentro!</h2></header>
+    <header class="bar"><button class="back" id="w-leave" aria-label="Esci dalla partita">‹</button><h2>Sei dentro!</h2></header>
     <div class="form">
       <p class="hello" id="w-hello"></p>
       <div id="w-teams" class="hidden">
-        <label class="lbl">Scegli la squadra</label>
+        <p class="lbl">Scegli la squadra</p>
         <div class="teampick" id="w-teampick"></div>
       </div>
       <button class="big ready" id="w-ready">Sono pronto</button>
-      <p class="readyinfo" id="w-readyinfo">Quando tutti sono pronti, la partita parte da sola.</p>
+      <p class="readyinfo" id="w-readyinfo"></p>
       <div id="w-list" class="plist"></div>
       <div class="chat" id="w-chat">
         <div class="chathead">💬 Chat</div>
-        <div class="chatlog"><p class="empty">Nessun messaggio. Rompi il ghiaccio!</p></div>
+        <div class="chatlog" aria-live="polite"></div>
         <div class="quick"><button>👋</button><button>😂</button><button>🔥</button><button>👏</button><button>😱</button><button>🤞</button></div>
-        <form class="chatin"><input type="text" maxlength="200" placeholder="Scrivi un messaggio…" autocomplete="off" enterkeyhint="send"><button type="submit">Invia</button></form>
+        <form class="chatin"><input type="text" maxlength="200" placeholder="Scrivi un messaggio…" autocomplete="off" enterkeyhint="send" aria-label="Messaggio"><button type="submit">Invia</button></form>
       </div>
     </div>
   </section>
@@ -163,6 +166,7 @@
   <!-- PARTITA -->
   <section class="screen" id="s-game">
     <div class="ghead">
+      <button class="quit" id="g-quit" aria-label="Esci">✕</button>
       <span id="g-num"></span>
       <span id="g-cat" class="cat"></span>
       <span id="g-score" class="myscore"></span>
@@ -195,7 +199,7 @@
     <header class="bar"><h2>Classifica finale</h2></header>
     <div class="endwrap">
       <div id="e-podium" class="podium"></div>
-      <div id="e-teams" class="teamres"></div>
+      <div id="e-teams"></div>
       <div id="e-list" class="rlist"></div>
       <p class="hint" id="e-saved"></p>
       <div class="row center">
@@ -207,30 +211,30 @@
 
   <!-- ALLENAMENTO -->
   <section class="screen" id="s-train">
-    <header class="bar"><button class="back" data-go="home">‹</button><h2>Allenamento</h2></header>
+    <header class="bar"><button class="back" data-go="home" aria-label="Indietro">‹</button><h2>Allenamento</h2></header>
     <div class="form">
-      <label class="lbl">Il tuo nome</label>
-      <input id="t-name" maxlength="16" placeholder="Come ti chiami?">
-      <label class="lbl">Livello</label>
+      <label class="lbl" for="t-name">Il tuo nome</label>
+      <input id="t-name" maxlength="16" placeholder="Come ti chiami?" autocomplete="nickname">
+      <p class="lbl">Livello</p>
       <div class="seg" id="t-level">
         <button data-v="facile">Facile</button>
         <button data-v="misto">Misto</button>
         <button data-v="difficile" class="on">Difficile</button>
       </div>
-      <label class="lbl">Domande</label>
+      <p class="lbl">Domande</p>
       <div class="seg" id="t-n">
         <button data-v="10" class="on">10</button>
         <button data-v="20">20</button>
         <button data-v="30">30</button>
       </div>
-      <label class="lbl">Tempo per risposta</label>
+      <p class="lbl">Tempo per risposta</p>
       <div class="seg" id="t-time">
         <button data-v="10">10 s</button>
         <button data-v="15" class="on">15 s</button>
         <button data-v="20">20 s</button>
         <button data-v="0">Senza tempo</button>
       </div>
-      <label class="lbl">Argomenti</label>
+      <p class="lbl">Argomenti</p>
       <div class="chips" id="t-cats"></div>
       <button class="big primary" id="t-go">Inizia</button>
       <p class="hint" id="t-best"></p>
@@ -239,9 +243,9 @@
 
   <!-- CLASSIFICHE -->
   <section class="screen" id="s-ranks">
-    <header class="bar"><button class="back" data-go="home">‹</button><h2>Classifiche</h2></header>
+    <header class="bar"><button class="back" data-go="home" aria-label="Indietro">‹</button><h2>Classifiche</h2></header>
     <div class="form">
-      <select id="r-group"></select>
+      <select id="r-group" aria-label="Gruppo"></select>
       <div id="r-table"></div>
       <h3 class="sub">Ultime partite</h3>
       <div id="r-matches"></div>
@@ -257,7 +261,7 @@
     </div>
   </section>
 
-  <div id="toast" class="toast hidden"></div>
+  <div id="toast" class="toast hidden" role="status"></div>
 </div>
 
 <script src="lib/peerjs.min.js" defer></script>

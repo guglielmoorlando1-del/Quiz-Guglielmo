@@ -322,7 +322,7 @@ const DOMANDE = [
   ['sport', 'Da quanti metri si batte un calcio di rigore?', '11', '9', '12', '16'],
   ['sport', 'Cosa vuol dire "tripletta" nel calcio?', 'Tre gol dello stesso giocatore nella stessa partita', 'Tre assist in una partita', 'Tre ammonizioni', 'Tre pali colpiti'],
   ['sport', 'In quale sport si usa il fioretto?', 'Scherma', 'Tiro con l\'arco', 'Equitazione', 'Ginnastica'],
-  ['sport', 'Quale squadra è soprannominata "i Biancocelesti" della capitale?', 'Lazio', 'Roma', 'Napoli', 'Atalanta'],
+  ['sport', 'Quale squadra di Roma è soprannominata "i Biancocelesti"?', 'Lazio', 'Roma', 'Napoli', 'Atalanta'],
   ['sport', 'Quale sport si pratica nel Torneo delle Sei Nazioni?', 'Rugby', 'Calcio', 'Pallavolo', 'Pallanuoto'],
 
   // ---------------- CINEMA, TV E MUSICA ----------------
@@ -358,7 +358,7 @@ const DOMANDE = [
   ['spettacolo', 'Come si chiama il cowboy di "Toy Story"?', 'Woody', 'Buzz', 'Rex', 'Slinky'],
   ['spettacolo', 'Quale attrice italiana vinse l\'Oscar per "La ciociara"?', 'Sophia Loren', 'Anna Magnani', 'Gina Lollobrigida', 'Claudia Cardinale'],
   ['spettacolo', 'Chi conduceva il programma televisivo "Portobello"?', 'Enzo Tortora', 'Mike Bongiorno', 'Pippo Baudo', 'Corrado'],
-  ['spettacolo', 'Quale esclamazione è legata a Mike Bongiorno?', '"Allegria!"', '"Ciao Darwin!"', '"Fiato alle trombe!"', '"Mi consenta!"'],
+  ['spettacolo', 'Quale esclamazione è legata a Mike Bongiorno?', '"Allegria!"', '"Ciao Darwin!"', '"Fiato alle trombe!"', '"Avanti un altro!"'],
   ['spettacolo', 'Chi ha creato i Simpson?', 'Matt Groening', 'Seth MacFarlane', 'Walt Disney', 'Trey Parker'],
   ['spettacolo', 'In quale serie TV compare il personaggio di Walter White?', 'Breaking Bad', 'Lost', 'Dexter', 'I Soprano'],
   ['spettacolo', 'Quante sono le note della scala musicale (do, re, mi…)?', '7', '8', '12', '5'],
