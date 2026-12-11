@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#120a2e">
+<meta name="description" content="Il gioco della ruota da fare in compagnia: si gira dal telefono, il tabellone si vede sulla TV.">
+<title>La Ruota di Rino</title>
+<meta property="og:type" content="website">
+<meta property="og:locale" content="it_IT">
+<meta property="og:title" content="La Ruota di Rino">
+<meta property="og:description" content="Gira la ruota, chiama le consonanti, compra le vocali e indovina la frase! Entra con il codice della partita.">
+<meta property="og:image" content="icona-512.png">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icona.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icona-180.png">
+<link rel="preconnect" href="https://0.peerjs.com" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+
+  <!-- HOME -->
+  <section class="screen" id="s-home">
+    <div class="brand">
+      <svg class="logo" viewBox="-50 -50 100 100" aria-hidden="true"><g id="logo-wheel"></g><circle r="9" class="hub"></circle><path d="M0,-49 l-6,-1 6,11 6,-11z" class="pin"></path></svg>
+      <h1>La Ruota <span>di Rino</span></h1>
+      <p class="tag">Gira la ruota, chiama le lettere, indovina la frase</p>
+    </div>
+    <div class="menu">
+      <button class="big primary" data-go="create">Crea partita</button>
+      <button class="big" data-go="join">Entra in una partita</button>
+    </div>
+    <details class="howto">
+      <summary>Come si gioca</summary>
+      <ol>
+        <li>Apri la partita sulla <b>TV o sul PC</b> con <b>Crea partita</b>: lì si vedono il tabellone e la ruota.</li>
+        <li>Ognuno apre questo sito sul telefono, tocca <b>Entra in una partita</b> e scrive il codice (o inquadra il QR).</li>
+        <li>Al tuo turno <b>giri la ruota</b> e chiami una consonante: vinci il valore uscito per ogni volta che la lettera compare. Puoi anche <b>comprare una vocale</b> (500) o <b>dare la soluzione</b>.</li>
+        <li>Se la lettera non c'è, esce <b>Passa</b> o sbagli la soluzione, il turno passa al prossimo. Con <b>Bancarotta</b> perdi anche quanto hai vinto nella manche. Il <b>Jolly</b> ti salva il turno una volta.</li>
+        <li>Chi indovina la frase incassa il montepremi della manche. Nella <b>Rapida</b> le lettere si scoprono da sole: prenota per primo e risolvi!</li>
+      </ol>
+    </details>
+    <div id="h-resume" class="resume hidden">
+      <p>Hai lasciato aperta la partita <b id="h-rcode"></b></p>
+      <div class="row center"><button class="small" id="h-rgo">Riprendila</button><button class="small ghost" id="h-rno">Chiudila</button></div>
+    </div>
+    <p class="foot" id="fcount"></p>
+  </section>
+
+  <!-- CREA PARTITA -->
+  <section class="screen" id="s-create">
+    <header class="bar"><button class="back" data-go="home" aria-label="Indietro">‹</button><h2>Nuova partita</h2></header>
+    <div class="form">
+      <span class="lbl" id="c-screen-l">Questo dispositivo</span>
+      <div class="seg" id="c-screen" role="group" aria-labelledby="c-screen-l">
+        <button data-v="tv" class="on" aria-pressed="true">È la TV / il PC</button><button data-v="play" aria-pressed="false">Gioco anch'io da qui</button>
+      </div>
+      <p class="hint" id="c-screenhint"></p>
+      <div id="c-namewrap" class="field hidden">
+        <label class="lbl" for="c-name">Il tuo nome</label>
+        <input id="c-name" maxlength="14" placeholder="Come ti chiami?" autocomplete="off">
+      </div>
+      <span class="lbl" id="c-rounds-l">Manche classiche</span>
+      <div class="seg" id="c-rounds" role="group" aria-labelledby="c-rounds-l">
+        <button data-v="2" aria-pressed="false">2</button><button data-v="3" aria-pressed="false">3</button><button data-v="4" class="on" aria-pressed="true">4</button><button data-v="5" aria-pressed="false">5</button><button data-v="6" aria-pressed="false">6</button>
+      </div>
+      <span class="lbl" id="c-rapida-l">Rapida</span>
+      <div class="seg" id="c-rapida" role="group" aria-labelledby="c-rapida-l">
+        <button data-v="1" class="on" aria-pressed="true">Sì</button><button data-v="0" aria-pressed="false">No</button>
+      </div>
+      <p class="hint">Le lettere si scoprono da sole: chi prenota per primo prova a risolvere. Apre la partita e torna a metà.</p>
+      <span class="lbl" id="c-special-l">Spicchi speciali</span>
+      <div class="seg" id="c-special" role="group" aria-labelledby="c-special-l">
+        <button data-v="1" class="on" aria-pressed="true">Sì</button><button data-v="0" aria-pressed="false">No</button>
+      </div>
+      <p class="hint"><b>Raddoppio</b>: se la consonante c'è, il montepremi della manche raddoppia. <b>Sorpresa</b>: il valore di ogni lettera si scopre dopo, da 500 a 5.000.</p>
+      <button class="big primary" id="c-open">Apri la sala</button>
+    </div>
+  </section>
+
+  <!-- SALA (chi organizza) -->
+  <section class="screen" id="s-lobby">
+    <div class="lobbywrap">
+      <div class="joinbox">
+        <p class="lbl">Entra con il telefono</p>
+        <p class="site" id="l-site"></p>
+        <div class="code" id="l-code" aria-label="Codice partita">····</div>
+        <div class="qr" id="l-qr"></div>
+        <p class="status" id="l-status">Collegamento in corso…</p>
+        <div class="row center wrap">
+          <button class="small" id="l-share">Condividi link</button>
+          <button class="small ghost" id="l-full">Schermo intero</button>
+        </div>
+      </div>
+      <div class="lobbyside">
+        <h2 id="l-count">Nessun giocatore</h2>
+        <div class="plist" id="l-list"></div>
+        <p class="readyinfo" id="l-ready"></p>
+        <button class="big ready hidden" id="l-me-ready" aria-pressed="false"></button>
+        <button class="big primary" id="l-start" disabled>Inizia la partita</button>
+        <button class="small danger" id="l-close">Chiudi sala</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ENTRA -->
+  <section class="screen" id="s-join">
+    <header class="bar"><button class="back" data-go="home" aria-label="Indietro">‹</button><h2>Entra in una partita</h2></header>
+    <div class="form">
+      <label class="lbl" for="j-code">Codice partita</label>
+      <input id="j-code" class="codein" maxlength="4" autocomplete="off" autocapitalize="characters" inputmode="text" placeholder="····">
+      <label class="lbl" for="j-name">Il tuo nome</label>
+      <input id="j-name" maxlength="14" placeholder="Come ti chiami?" autocomplete="off">
+      <button class="big primary" id="j-go">Entra</button>
+      <p class="status" id="j-status" role="status"></p>
+    </div>
+  </section>
+
+  <!-- ATTESA (giocatore) -->
+  <section class="screen" id="s-wait">
+    <div class="waitbox">
+      <h2 id="w-hello">Sei dentro!</h2>
+      <p class="hint">La partita parte quando tutti sono pronti o quando chi l'ha creata la avvia.</p>
+      <button class="big ready" id="w-ready" aria-pressed="false"></button>
+      <p class="readyinfo" id="w-readyinfo"></p>
+      <div class="plist" id="w-list"></div>
+      <button class="small ghost" id="w-leave">Esci</button>
+    </div>
+  </section>
+
+  <!-- PARTITA -->
+  <section class="screen" id="s-game">
+    <header class="gbar">
+      <span id="g-round" class="pill"></span>
+      <span id="g-cat" class="cat"></span>
+      <button id="g-quit" class="quit" aria-label="Esci">✕</button>
+    </header>
+    <div class="stage">
+      <div class="boardwrap"><div id="board" class="board" aria-live="polite"></div><div id="g-used" class="used" aria-label="Lettere già chiamate"></div></div>
+      <div class="wheelbox" id="wheelbox">
+        <svg id="wheel" viewBox="-110 -110 220 220" role="img" aria-label="Ruota"><g id="wheel-rot"></g><circle r="17" class="hub"></circle><text id="hub-t" class="hubt" y="5">RINO</text></svg>
+        <div class="pointer" aria-hidden="true"></div>
+      </div>
+    </div>
+    <div class="msgrow"><div id="g-msg" class="msg" role="status" aria-live="polite"></div><div id="g-timer" class="tbar hidden"><i></i></div></div>
+    <div id="g-players" class="players"></div>
+
+    <div id="ctl" class="ctl">
+      <div id="k-wait" class="kwait"></div>
+      <div id="k-main" class="kmain hidden">
+        <button class="act spin" id="b-spin">Gira la ruota</button>
+        <div class="row">
+          <button class="act" id="b-vowel">Compra vocale <small>500</small></button>
+          <button class="act" id="b-solve">Risolvi</button>
+        </div>
+      </div>
+      <div id="k-keys" class="kkeys hidden">
+        <p id="k-keys-t" class="ktitle"></p>
+        <div id="keys" class="keys"></div>
+      </div>
+      <div id="k-solve" class="ksolve hidden">
+        <p class="ktitle">Scrivi la soluzione</p>
+        <input id="solve-in" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="80" aria-label="Soluzione">
+        <div class="row"><button class="act" id="b-solve-send">Conferma</button><button class="act ghost" id="b-solve-no">Annulla</button></div>
+      </div>
+      <div id="k-jolly" class="kjolly hidden">
+        <p class="ktitle" id="k-jolly-t">Vuoi usare il Jolly per tenere il turno?</p>
+        <div class="row"><button class="act spin" id="b-jolly-yes">Usa il Jolly</button><button class="act ghost" id="b-jolly-no">No, passo</button></div>
+      </div>
+      <div id="k-book" class="kbook hidden"><button class="act book" id="b-book">PRENOTA!</button></div>
+    </div>
+
+    <div id="intro" class="overlay hidden"><div class="introbox"><p id="intro-k"></p><h2 id="intro-t"></h2><p id="intro-c" class="cat"></p></div></div>
+    <div id="rend" class="overlay hidden"><div class="rendbox"><h2 id="rend-t"></h2><p id="rend-p" class="phrase"></p><div id="rend-list" class="rlist"></div><p class="hint" id="rend-h"></p><button class="big primary hidden" id="rend-next">Prossima manche</button></div></div>
+  </section>
+
+  <!-- FINE -->
+  <section class="screen" id="s-end">
+    <div class="endbox">
+      <h2 id="e-title">Classifica finale</h2>
+      <div id="e-podium" class="podium"></div>
+      <div id="e-list" class="rlist"></div>
+      <div class="menu">
+        <button class="big primary hidden" id="e-again">Nuova partita con gli stessi giocatori</button>
+        <p class="hint hidden" id="e-wait">Se chi ha creato la partita ne avvia un'altra, entri in automatico.</p>
+        <button class="big ghost" id="e-home">Esci</button>
+      </div>
+    </div>
+  </section>
+
+  <div id="hold" class="hold hidden" role="status" aria-live="polite">
+    <div class="holdbox">
+      <div class="holdico" aria-hidden="true"><i></i><i></i></div>
+      <div><h3 id="hold-t"></h3><p id="hold-p"></p></div>
+      <div class="row center"><button class="small" id="hold-go">Riprendi ora</button><button class="small ghost" id="hold-exit">Esci dalla partita</button></div>
+    </div>
+  </div>
+  <div id="toast" class="toast hidden" role="status"></div>
+</div>
+
+<script src="lib/peerjs.min.js" defer></script>
+<script src="app.js" defer></script>
+</body>
+</html>
