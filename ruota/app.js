@@ -332,6 +332,10 @@ function render(s) {
   $('#s-game').classList.toggle('spinning', s.phase === 'spin' || (s.phase === 'cons' && wheelSpinning()));
   renderControls(s);
   renderOverlays(s, prev);
+  // tocca a me: il telefono vibra (se lo permette) così me ne accorgo anche se guardo la TV
+  const myTurn = V.me && ((s.phase === 'turn' && s.turn === V.me) || (s.phase === 'rsolve' && s.rap.booked === V.me));
+  const wasMine = prev && V.me && ((prev.phase === 'turn' && prev.turn === V.me) || (prev.phase === 'rsolve' && prev.rap && prev.rap.booked === V.me));
+  if (myTurn && !wasMine && !V.tv && (!prev || prev.turn !== V.me || prev.phase !== 'turn' || s.phase === 'rsolve')) { try { if (navigator.vibrate) navigator.vibrate(120); } catch (e) { /* non supportato */ } if (!prev || prev.turn !== V.me) sfx('info'); }
 }
 function renderHeader(s) {
   const r = s.round;
@@ -398,6 +402,7 @@ function renderMsg(s) {
   const m = s.msg || { t: '' };
   const box = $('#g-msg');
   box.textContent = m.t; box.className = 'msg ' + (m.k || '');
+  if (s.phase === 'turn' && s.turn && m.who && m.who !== s.turn) box.appendChild(el('small', null, 'Ora tocca a ' + (s.turn === V.me ? 'te' : nameOf(s, s.turn))));
   if (m.id && m.id !== V.msgId) {
     const first = !V.msgId; V.msgId = m.id;
     if (first) return;
@@ -440,8 +445,8 @@ function renderControls(s) {
       panel('k-main');
       $('#b-spin').disabled = !s.consLeft;
       $('#b-spin').textContent = s.consLeft ? 'Gira la ruota' : 'Restano solo vocali';
-      $('#b-vowel').disabled = me.bank < VOWEL_COST || !s.vowLeft;
-      $('#b-vowel').title = !s.vowLeft ? 'Non ci sono più vocali' : me.bank < VOWEL_COST ? 'Servono almeno 500 nella manche' : '';
+      $('#b-vowel').disabled = (me.bank < VOWEL_COST && s.consLeft) || !s.vowLeft;
+      $('#b-vowel').querySelector('small').textContent = !s.vowLeft ? 'finite' : me.bank < VOWEL_COST ? (s.consLeft ? 'servono 500' : 'restano solo vocali') : '500';
       break;
     case 'spin': waitText(mine ? 'La ruota gira…' : nameOf(s, s.turn) + ' ha girato la ruota…'); break;
     case 'cons':
@@ -451,7 +456,7 @@ function renderControls(s) {
       break;
     case 'vow':
       if (!mine) { waitText(nameOf(s, s.turn) + ' compra una vocale'); break; }
-      renderKeys(s, VOWELS, 'Scegli la vocale (costa 500)');
+      renderKeys(s, VOWELS, me.bank >= VOWEL_COST ? 'Scegli la vocale (costa 500)' : 'Scegli la vocale');
       break;
     case 'solve':
       if (!mine) { waitText(nameOf(s, s.turn) + ' prova a risolvere…'); break; }
@@ -792,7 +797,7 @@ function push(bump) {
   const s = pub();
   broadcast({ t: 'st', s });
   render(s);
-  saveHost();
+  saveHost(true); // subito: se la pagina si chiude di colpo, la copia salvata è già quella giusta
 }
 function sendState(p) { if (H && !p.isHost) sendTo(p, { t: 'st', s: pub() }); }
 function say(t, k, who, n) { H.S.msg = { id: randId(), t, k: k || 'info', who: who || null, n: n || 0 }; }
@@ -895,7 +900,11 @@ function beginRound() {
     say('Rapida: le lettere si scoprono da sole. Prenota quando hai capito!', 'info');
     startTimer(RAP_STEP, false);
     push();
-  } else setTurn(S.turn || firstPlayer(S.round.n), 'Tocca a ' + pname(S.turn || firstPlayer(S.round.n)));
+  } else {
+    const p = H.players.get(S.turn);
+    const id = p && isLive(p) ? S.turn : firstPlayer(S.round.n); // chi doveva iniziare è uscito durante il cartello
+    setTurn(id, 'Tocca a ' + pname(id));
+  }
 }
 
 /* --- manche classica --- */
@@ -920,7 +929,9 @@ function hostAct(p, m) {
     case 'turn':
       if (m.a === 'spin') { if (hidden(H.secret, r.used).some((l) => CONSONANTS.includes(l))) spin(); }
       else if (m.a === 'vowel') {
-        if (p.bank >= VOWEL_COST && hidden(H.secret, r.used).some((l) => VOWELS.includes(l))) { setPhase('vow'); startTimer(VOW_MS, true); push(); }
+        const hid = hidden(H.secret, r.used);
+        // restano solo vocali: si possono comprare anche senza 500 in cassa (altrimenti la manche potrebbe non finire mai)
+        if ((p.bank >= VOWEL_COST || !hid.some((l) => CONSONANTS.includes(l))) && hid.some((l) => VOWELS.includes(l))) { setPhase('vow'); startTimer(VOW_MS, true); push(); }
       } else if (m.a === 'solve') { setPhase('solve'); startTimer(SOLVE_MS, true); say(p.name + ' prova a risolvere…', 'info', p.id); push(); }
       break;
     case 'cons': if (m.a === 'letter') callLetter(p, String(m.l || ''), false); break;
@@ -978,7 +989,7 @@ function callLetter(p, l, vowel) {
   const n = hidden(H.secret, r.used).filter((x) => x === l).length;
   r.used += l;
   r.board = maskLetters(H.secret, r.used);
-  if (vowel) p.bank -= VOWEL_COST;
+  if (vowel) p.bank = Math.max(0, p.bank - VOWEL_COST);
   if (!n) { say('Nessuna ' + l + '. ' + p.name + ' perde il turno', 'ko', p.id); loseTurn('miss'); return; }
   let gain = 0; let extra = '';
   if (!vowel) {
@@ -1155,6 +1166,7 @@ function hostBeat() {
   let changed = false;
   H.players.forEach((p) => { const l = isLive(p); if (l !== p.wasLive) { p.wasLive = l; changed = true; } });
   checkNetLost();
+  checkEmpty();
   checkAbsentTurn();
   if (changed) afterPlayersChange(); else saveHost(true);
 }
@@ -1169,6 +1181,14 @@ function checkAbsentTurn() {
   if (!p.left && gone < TURN_DROP_MS) return;
   say(p.name + ' non risponde: si va avanti', 'ko', p.id);
   if (S.phase === 'rsolve') rapWrong(p.id, false); else passTurn();
+}
+// nessun giocatore collegato (sono usciti tutti): la partita aspetta invece di far girare i turni a vuoto
+function anyLive() { return Array.from(H.players.values()).some((p) => isLive(p)); }
+function checkEmpty() {
+  if (H.hold || ['lobby', 'end'].includes(H.S.phase) || anyLive()) return;
+  holdGame('empty', []);
+  H.t.every('hold', 500, holdTick);
+  holdTick();
 }
 function checkNetLost() {
   const now = Date.now(); const frozen = now - (H.lastBeat || now) > HB_MS * 2; H.lastBeat = now;
@@ -1259,6 +1279,11 @@ function playerBack(id) {
 }
 function holdTick() {
   if (!H || !H.hold || H.hold.reason === 'away') return;
+  if (H.hold.reason === 'empty') {
+    if (anyLive() || ['lobby', 'end'].includes(H.S.phase)) { resumeGame(); return; }
+    setHold({ t: 'Nessun giocatore collegato', p: 'La partita riprende appena qualcuno rientra con il codice ' + H.code + '.', go: false });
+    return;
+  }
   const inGame = !['lobby', 'end'].includes(H.S.phase);
   const restore = H.hold.reason === 'restore'; const net = H.hold.reason === 'net';
   const from = restore ? (H.peerOpenAt >= H.hold.backAt ? H.peerOpenAt : 0) : H.hold.backAt;
@@ -1504,6 +1529,7 @@ const HOLD_TEXT = {
   back: ['Si riparte…', 'Chi ha creato la partita è tornato: aspettiamo un attimo che tutti siano di nuovo collegati.'],
   restore: ['Si riparte…', 'La partita è stata riaperta: aspettiamo un attimo che tutti siano di nuovo collegati.'],
   net: ['Si riparte…', 'Si erano scollegati tutti: si riprende appena tutti sono di nuovo collegati.'],
+  empty: ['Si riparte…', 'Eri rimasto l\'unico: si riprende tra un attimo.'],
   lost: ['Collegamento in pausa', 'Non sento chi ha creato la partita: mi ricollego da solo. Se ha chiuso la pagina, si riprende appena la riapre.']
 };
 function updatePlayerHold() {

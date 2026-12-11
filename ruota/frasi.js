@@ -1,6 +1,6 @@
 /* Frasi da indovinare: [categoria, frase]. Lettere maiuscole; accenti, apostrofi e spazi sono ammessi.
    Ogni parola deve stare in una riga del tabellone (al massimo 14 caselle; 12 nella prima e nell'ultima riga). */
-const FRASI = [
+var FRASI = [
   ["Proverbio", "CHI VA PIANO VA SANO E VA LONTANO"],
   ["Proverbio", "CHI DORME NON PIGLIA PESCI"],
   ["Proverbio", "L'ABITO NON FA IL MONACO"],
