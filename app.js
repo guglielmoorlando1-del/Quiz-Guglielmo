@@ -5,6 +5,8 @@
    serve solo a "presentare" i telefoni.
    Se chi organizza esce dalla pagina (cambia app, blocca il telefono, ricarica, chiude la scheda) la sala
    NON si chiude: la partita va in pausa per tutti e riprende al suo ritorno, con gli stessi punteggi.
+   Lo stesso se spariscono tutti i giocatori insieme (rete di chi organizza caduta). Una risposta data in tempo vale
+   anche se arriva in ritardo: viaggia con la richiesta di rientro e, a risultati già usciti, li aggiorna per tutti.
 
    Indice: 1 configurazione · 2 utilità · 3 domande e punti · 4 moduli · 5 gruppi · 6 chat · 7 vista di gioco
            8 ORGANIZZATORE · 9 GIOCATORE · 10 allenamento · 11 classifiche · 12 avvio
@@ -32,6 +34,8 @@ const DROP_MS = 6000;       // collegamento caduto durante una domanda: lo aspet
 const QUIET_MS = 6000;      // il giocatore non sente l'organizzatore da 6 s: mostra l'avviso
 const STALE_MS = 30000;     // canale aperto ma muto da 30 s: lo considero morto e mi ricollego
 const WAIT_MS = 8000;       // al ritorno dell'organizzatore aspetto al massimo 8 s chi si sta ricollegando
+const LOST_MS = 5000;       // nessun giocatore si fa sentire da 5 s: è caduta la rete di chi organizza, metto in pausa
+const NET_MAX_MS = 60000;   // ...ma se dopo un minuto non è rientrato nessuno, la partita riparte comunque
 const FIND_MS = 15000;      // primo ingresso: continuo a cercare la partita per 15 s
 const KEEP_MS = 30 * 60000; // una partita lasciata aperta si può riprendere per 30 minuti
 const KEY = { groups: 'sq_groups', train: 'sq_train', trainUsed: 'sq_train_used', name: 'sq_name', cats: 'sq_cats',
@@ -247,12 +251,17 @@ function points(ms, dur) {
 
 /* ================================================================ 4. moduli */
 function segValue(id) { const b = $('#' + id + ' button.on'); return b ? b.dataset.v : null; }
-function setSeg(id, v) { $$('#' + id + ' button').forEach((b) => b.classList.toggle('on', b.dataset.v === v)); }
-$$('.seg').forEach((seg) => seg.addEventListener('click', (e) => {
-  const b = e.target.closest('button'); if (!b) return;
-  seg.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
-  seg.dispatchEvent(new Event('change'));
-}));
+// pulsanti di scelta: "on" per la grafica, aria-pressed per chi usa la sintesi vocale
+function pressed(b, on) { b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); }
+function setSeg(id, v) { $$('#' + id + ' button').forEach((b) => pressed(b, b.dataset.v === v)); }
+$$('.seg').forEach((seg) => {
+  seg.querySelectorAll('button').forEach((x) => { x.type = 'button'; pressed(x, x.classList.contains('on')); });
+  seg.addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    seg.querySelectorAll('button').forEach((x) => pressed(x, x === b));
+    seg.dispatchEvent(new Event('change'));
+  });
+});
 function selectedCats(box) { return Array.from(box.querySelectorAll('button.on')).map((b) => b.dataset.v); }
 function renderCats(box, level) {
   const saved = box.querySelector('button') ? selectedCats(box) : store.get(KEY.cats, null);
@@ -264,9 +273,9 @@ function renderCats(box, level) {
   box.textContent = '';
   Object.keys(CATEGORIE).forEach((c) => {
     let n = 0; ALL.forEach((d, i) => { if (d[0] === c && levelOk(i, level)) n++; });
-    const b = el('button', !saved || saved.includes(c) ? 'on' : '', CATEGORIE[c].icona + ' ' + CATEGORIE[c].nome + ' (' + n + ')');
-    b.type = 'button'; b.dataset.v = c;
-    b.addEventListener('click', () => b.classList.toggle('on'));
+    const b = el('button', null, CATEGORIE[c].icona + ' ' + CATEGORIE[c].nome + ' (' + n + ')');
+    b.type = 'button'; b.dataset.v = c; pressed(b, !saved || saved.includes(c));
+    b.addEventListener('click', () => pressed(b, !b.classList.contains('on')));
     box.appendChild(b);
   });
 }
@@ -434,7 +443,7 @@ function setHold(cfg) {
   h.classList.toggle('banner', !!cfg.banner);
   h.classList.remove('hidden');
 }
-$('#hold-go').addEventListener('click', () => { if (H && H.hold) resumeGame(); });
+$('#hold-go').addEventListener('click', () => { if (H && H.hold) { if (H.hold.reason === 'net') H.soloOk = true; resumeGame(); } });
 $('#hold-exit').addEventListener('click', () => { if (P && confirm('Uscire dalla partita?')) leaveGame(); });
 function showReveal(msg, myId, withControls) {
   stopCountdown();
@@ -449,7 +458,7 @@ function showReveal(msg, myId, withControls) {
   if (mine) {
     const text = mine.ok ? 'Esatto! +' + fmt(mine.pts) : mine.c === null ? 'Tempo scaduto' : 'Sbagliato';
     box.appendChild(el('div', 'feedback big-fb ' + (mine.ok ? 'ok' : 'ko'), text));
-    beep(mine.ok ? 'ok' : 'ko');
+    if (!msg.again) beep(mine.ok ? 'ok' : 'ko');
   }
   $('#g-feedback').textContent = '';
   box.appendChild(el('h3', null, 'Esatta: ' + LETTERS[msg.correct] + ' – ' + msg.correctText));
@@ -601,7 +610,7 @@ $('#c-open').addEventListener('click', () => {
 function newHost(settings) {
   return {
     settings, code: null, peer: null, peerOpenAt: 0, keepCode: false, players: new Map(), chat: [],
-    phase: 'lobby', qs: [], qi: -1, answers: {}, dur: 0, qStart: 0, lastTick: 0, readyLeft: 0,
+    phase: 'lobby', game: '', qs: [], qi: -1, answers: {}, dur: 0, qStart: 0, lastTick: 0, readyLeft: 0,
     paused: false, hold: null, lastReveal: null, lastEnd: null, savedText: '', t: new Timers()
   };
 }
@@ -726,7 +735,27 @@ function hostBeat() {
   let changed = false;
   H.players.forEach((p) => { const l = isLive(p); if (l !== p.wasLive) { p.wasLive = l; changed = true; } });
   if (changed) afterPlayersChange();
+  checkNetLost();
   saveHost(true);
+}
+/* Caduta della rete di chi organizza: tutti i giocatori spariscono insieme. Invece di far scorrere le domande a vuoto,
+   la partita va in pausa e riprende appena rientrano (al massimo WAIT_MS dopo il primo, o dopo NET_MAX_MS comunque).
+   Se la pagina stessa è rimasta ferma qualche secondo, prima lascio ai giocatori il tempo di farsi risentire. */
+function checkNetLost() {
+  const now = Date.now(); const frozen = now - (H.lastBeat || now) > HB_MS * 2; H.lastBeat = now;
+  if (frozen || H.hold || H.soloOk || !['intro', 'question', 'reveal'].includes(H.phase)) return;
+  const remote = Array.from(H.players.values()).filter((p) => !p.isHost && !p.left);
+  const recent = remote.filter((p) => now - p.lastSeen < 30000);
+  if (!recent.length || remote.some((p) => p.connected && now - p.lastSeen < LOST_MS)) return;
+  holdGame('net', recent.map((p) => p.id));
+  H.t.every('hold', 300, holdTick);
+  holdTick();
+  saveHost(true);
+}
+function heardFrom(p) {
+  if (p.isHost) return;
+  H.soloOk = false;
+  if (H.hold && H.hold.reason === 'net' && !H.hold.backAt && H.hold.wait.includes(p.id)) H.hold.backAt = Date.now();
 }
 function onHostMsg(conn, msg) {
   if (!H || !msg || typeof msg !== 'object') return;
@@ -734,6 +763,7 @@ function onHostMsg(conn, msg) {
   const p = Array.from(H.players.values()).find((x) => x.conn === conn);
   if (!p) { try { conn.send({ t: 'who' }); } catch (e) { /* canale in chiusura */ } return; } // canale sconosciuto: si ripresenti
   p.lastSeen = Date.now();
+  heardFrom(p);
   if (!p.connected) { p.connected = true; afterPlayersChange(); }
   switch (msg.t) {
     case 'pong': {
@@ -764,6 +794,7 @@ function hostJoin(conn, msg) {
     if (p.isHost) return;
     if (p.conn && p.conn !== conn) { try { p.conn.close(); } catch (e) { /* già chiusa */ } }
     p.conn = conn; p.connected = true; p.left = false; p.lastSeen = Date.now(); p.wasLive = true;
+    heardFrom(p);
   } else {
     if (H.players.size >= MAX_PLAYERS) { try { conn.send({ t: 'full' }); } catch (e) { /* ignorato */ } setTimeout(() => conn.close(), 500); return; }
     let name = cleanName(msg.name) || 'Giocatore';
@@ -774,6 +805,9 @@ function hostJoin(conn, msg) {
     H.players.set(id, p);
     H.keepCode = true; // da ora il codice è "pubblico": se il servizio cade lo riprendo uguale
   }
+  // risposta data poco prima di cadere o di ricaricare la pagina: arriva insieme alla richiesta di ingresso, senza un giro in più
+  const a = msg.ans;
+  if (a && typeof a === 'object' && H.game && a.g === H.game) registerAnswer(p.id, a.n, a.c, a.ms);
   sendTo(p, { t: 'welcome', id: p.id, name: p.name, team: p.team, teams: H.settings.teams, chat: H.chat, ph: H.phase, n: H.qi, hold: holdReason() });
   if (H.phase !== 'lobby') sendState(p);
   afterPlayersChange();
@@ -883,7 +917,7 @@ function startGame() {
   const list = pickQuestions(H.settings.n, H.settings.cats, H.settings.level);
   if (!list.length) { toast('Nessuna domanda con questi argomenti e questo livello'); return; }
   H.t.clear('ready'); H.readyLeft = 0;
-  H.qs = list; H.qi = -1;
+  H.qs = list; H.qi = -1; H.game = randId();
   H.players.forEach((p) => { p.score = 0; p.correct = 0; p.ready = false; });
   H.paused = false; $('#g-pause').textContent = 'Pausa';
   $('#g-score').textContent = '';
@@ -895,7 +929,7 @@ function introMsg() { return { t: 'intro', n: H.qi, total: H.qs.length, cat: H.q
 function elapsed() { return (H.hold ? H.hold.since : Date.now()) - H.qStart; }
 function questionMsg(p) {
   const q = H.qs[H.qi]; const a = p && H.answers[p.id];
-  return { t: 'q', n: H.qi, total: H.qs.length, cat: q.catName || catName(q.cat), text: H.settings.showText ? q.text : null, opts: H.settings.showText ? q.opts : null,
+  return { t: 'q', g: H.game, n: H.qi, total: H.qs.length, cat: q.catName || catName(q.cat), text: H.settings.showText ? q.text : null, opts: H.settings.showText ? q.opts : null,
     dur: H.dur, left: Math.max(0, H.dur - elapsed()), mine: a ? a.c : null, hold: holdReason(), ts: Date.now() };
 }
 function nextQuestion() {
@@ -952,13 +986,17 @@ function waitingRejoin() {
     p.lostAt - (p.lastSeen || 0) < DROP_MS && !H.answers[p.id]);
 }
 /* ms: tempo misurato dal telefono di chi risponde, senza le pause e senza i ritardi di rete (giusto anche se la rete
-   o l'organizzatore hanno avuto un intoppo). Ogni risposta riceve una conferma, anche se doppia o fuori tempo. */
+   o l'organizzatore hanno avuto un intoppo). Ogni risposta riceve una conferma, anche se doppia o fuori tempo.
+   Una risposta data in tempo ma arrivata a risultati già mostrati (rete caduta proprio in quel momento) vale lo stesso:
+   i risultati si aggiornano per tutti. */
 function registerAnswer(id, n, c, ms) {
   if (!H) return;
   const p = H.players.get(id);
   if (!p) return;
-  const open = H.phase === 'question' && n === H.qi && !H.answers[id] && Number.isInteger(c) && c >= 0 && c <= 3;
-  if (open && !(p.isHost && (H.hold || elapsed() > H.dur))) {
+  const valid = n === H.qi && !H.answers[id] && Number.isInteger(c) && c >= 0 && c <= 3;
+  const open = H.phase === 'question' && valid;
+  if (H.phase === 'reveal' && valid && !p.isHost && Number.isFinite(ms) && ms >= 0 && ms <= H.dur && H.lastReveal && H.lastReveal.n === n) lateAnswer(p, c, ms);
+  else if (open && !(p.isHost && (H.hold || elapsed() > H.dur))) {
     const t = (!p.isHost && Number.isFinite(ms)) ? Math.max(0, ms) : elapsed();
     H.answers[id] = { c, ms: Math.min(t, H.dur) };
     renderAnswered();
@@ -1006,6 +1044,17 @@ function reveal() {
   broadcast(msg);
   hostRevealView();
   scheduleAuto();
+  saveHost(true);
+}
+function lateAnswer(p, c, ms) {
+  const q = H.qs[H.qi];
+  const ok = c === q.correct; const pts = ok ? points(ms, H.dur) : 0;
+  H.answers[p.id] = { c, ms };
+  if (ok) { p.score += pts; p.correct++; }
+  const results = Object.assign({}, H.lastReveal.results, { [p.id]: { c, ok, pts } });
+  H.lastReveal = Object.assign({}, H.lastReveal, { results, ranking: ranking(), teams: H.settings.teams.length ? teamScores() : null, again: true });
+  broadcast(H.lastReveal);
+  hostRevealView();
   saveHost(true);
 }
 function hostRevealView() {
@@ -1081,9 +1130,9 @@ $('#e-again').addEventListener('click', () => {
    La sala resta aperta e la partita va in pausa: il tempo della domanda si ferma per tutti. Al ritorno riprende
    appena chi si stava ricollegando è di nuovo dentro (al massimo WAIT_MS). Se la pagina viene ricaricata o
    riaperta, la partita salvata si ripristina con lo stesso codice e gli stessi punteggi. */
-function holdGame(reason) {
+function holdGame(reason, wait) {
   if (!H.hold) {
-    H.hold = { since: Date.now(), reason, backAt: 0, wait: Array.from(H.players.values()).filter((p) => !p.isHost && isLive(p)).map((p) => p.id) };
+    H.hold = { since: Date.now(), reason, backAt: 0, wait: wait || Array.from(H.players.values()).filter((p) => !p.isHost && isLive(p)).map((p) => p.id) };
     H.t.clear('q', 'auto', 'intro', 'allIn');
     if (H.readyLeft) cancelReady();
   } else { H.hold.reason = reason; H.hold.backAt = 0; }
@@ -1104,19 +1153,24 @@ function hostBack() {
   H.t.every('hold', 300, holdTick);
   holdTick();
 }
+// rientrato: collegato e sentito dopo l'inizio dell'attesa (per la rete persa, dopo l'inizio della pausa: un canale
+// rimasto "aperto" ma muto non conta)
 function playerBack(id) {
   const p = H.players.get(id);
-  return !p || (p.connected && !!p.conn && p.conn.open && p.lastSeen >= H.hold.backAt);
+  const since = H.hold.reason === 'net' ? H.hold.since + 1 : H.hold.backAt;
+  return !p || (p.connected && !!p.conn && p.conn.open && p.lastSeen >= since);
 }
 function holdTick() {
   if (!H || !H.hold || H.hold.reason === 'away') return;
   const inGame = ['intro', 'question', 'reveal'].includes(H.phase);
-  const restore = H.hold.reason === 'restore';
+  const restore = H.hold.reason === 'restore'; const net = H.hold.reason === 'net';
   const from = restore ? (H.peerOpenAt >= H.hold.backAt ? H.peerOpenAt : 0) : H.hold.backAt;
   const back = H.hold.wait.filter(playerBack).length;
+  if (net && !from && Date.now() - H.hold.since > NET_MAX_MS) { H.soloOk = true; resumeGame(); return; }
   if (!inGame || back === H.hold.wait.length || (from && Date.now() - from > WAIT_MS)) { resumeGame(); return; }
-  setHold({ t: restore ? 'Partita ripristinata' : 'Bentornato!',
-    p: restore && !from ? 'Riapro la sala ' + H.code + '…' : 'Riprendo appena tutti sono di nuovo collegati (' + back + ' su ' + H.hold.wait.length + ')…', go: true });
+  const status = 'Riprendo appena tutti sono di nuovo collegati (' + back + ' su ' + H.hold.wait.length + ')…';
+  setHold({ t: restore ? 'Partita ripristinata' : net ? 'In attesa dei giocatori' : 'Bentornato!',
+    p: restore && !from ? 'Riapro la sala ' + H.code + '…' : net ? 'Nessun giocatore risponde (rete instabile o telefoni bloccati). ' + status : status, go: true });
 }
 function resumeGame() {
   if (!H || !H.hold) return;
@@ -1157,7 +1211,7 @@ window.addEventListener('pageshow', (e) => { if (H && e.persisted) hostBack(); }
 
 /* --- copia della partita sul dispositivo dell'organizzatore --- */
 function snapshot() {
-  return { v: 1, at: Date.now(), code: H.code, settings: H.settings, phase: H.phase, qs: H.qs, qi: H.qi, answers: H.answers, dur: H.dur,
+  return { v: 1, at: Date.now(), code: H.code, settings: H.settings, phase: H.phase, game: H.game, qs: H.qs, qi: H.qi, answers: H.answers, dur: H.dur,
     elapsed: H.phase === 'question' ? Math.max(0, elapsed()) : 0, paused: H.paused,
     lastReveal: H.lastReveal, lastEnd: H.lastEnd, savedText: H.savedText, chat: H.chat,
     players: Array.from(H.players.values()).map((p) => ({ id: p.id, name: p.name, isHost: p.isHost, score: p.score, correct: p.correct, team: p.team,
@@ -1177,7 +1231,7 @@ function restoreHost(s) {
   if (typeof Peer === 'undefined' || !validSnapshot(s)) return false;
   if (P) leaveGame(true);
   H = newHost(s.settings);
-  Object.assign(H, { phase: s.phase, qs: s.qs || [], qi: s.qi, answers: s.answers || {}, dur: +s.dur || 0, paused: !!s.paused,
+  Object.assign(H, { phase: s.phase, game: String(s.game || ''), qs: s.qs || [], qi: s.qi, answers: s.answers || {}, dur: +s.dur || 0, paused: !!s.paused,
     keepCode: true, lastReveal: s.lastReveal || null, lastEnd: s.lastEnd || null, savedText: s.savedText || '', chat: Array.isArray(s.chat) ? s.chat : [], code: s.code });
   if (['intro', 'question', 'reveal'].includes(H.phase) && !H.qs[H.qi]) H.phase = 'lobby';
   if (H.phase === 'reveal' && !H.lastReveal) H.phase = 'intro';
@@ -1246,7 +1300,7 @@ function joinGame(code, name, again) {
   if (P) leaveGame(true);
   P = { code, name, id: myPid(), peer: null, conn: null, team: null, teams: [], connected: false, connecting: false, ever: !!again,
     findUntil: Date.now() + FIND_MS, retries: 0, reconnectAt: 0, left: false, chat: [], ready: false, counting: false,
-    ph: 'lobby', n: -1, lastMsg: Date.now(), hostHold: 0, q: null, mine: null, shownQ: -1, savedAt: 0, offs: [], off: 0, t: new Timers() };
+    ph: 'lobby', n: -1, game: '', lastMsg: Date.now(), hostHold: 0, q: null, mine: null, shownQ: -1, savedAt: 0, offs: [], off: 0, t: new Timers() };
   tabMark.set('player:' + code);
   rememberJoin();
   renderChat('w-chat', P.chat, P.id, true);
@@ -1301,7 +1355,8 @@ function dial(peer) {
   if (!conn) { P.noReuse = true; failOrRetry(); return; } // il servizio è caduto proprio adesso
   P.conn = conn;
   let opened = false;
-  P.t.once('dial', 20000, () => {
+  // primo ingresso: le reti lente possono metterci un po'; un rientro bloccato invece lo riprovo presto da capo
+  P.t.once('dial', P.ever ? 8000 : 20000, () => {
     if (opened || !P || P.conn !== conn) return;
     P.conn = null; P.noReuse = true;
     try { conn.close(); } catch (e) { /* ignorato */ }
@@ -1316,7 +1371,7 @@ function dial(peer) {
     const quietFor = P.ever ? Math.min(Date.now() - P.lastMsg, QUIET_MS + 1) : 0;
     Object.assign(P, { connected: true, connecting: false, ever: true, retries: 0, lastMsg: Date.now() - quietFor });
     updatePlayerHold();
-    conn.send({ t: 'join', id: P.id, name: P.name, team: P.team });
+    conn.send(joinMsg());
   });
   conn.on('data', (m) => { if (P && P.conn === conn) { try { onPlayerMsg(m); } catch (e) { console.warn(e); } } });
   conn.on('close', () => { if (P && P.conn === conn) { P.t.clear('dial'); P.connected = false; failOrRetry(); } });
@@ -1343,6 +1398,14 @@ function failOrRetry(msg) {
   P.t.once('retry', P.retries < 3 ? 800 : P.retries < 20 ? 2500 : 5000, connectPlayer);
 }
 function connOpen() { return !!(P && P.conn && P.conn.open); }
+// richiesta di ingresso; porta con sé la risposta non ancora confermata (anche quella salvata prima di un ricaricamento)
+function joinMsg() {
+  const m = { t: 'join', id: P.id, name: P.name, team: P.team };
+  const saved = tabAnswer.get();
+  const a = P.mine && !P.mine.acked ? P.mine : saved && saved.code === P.code ? saved : null;
+  if (a && a.g && Number.isInteger(a.n) && Number.isInteger(a.c)) m.ans = { g: a.g, n: a.n, c: a.c, ms: a.ms };
+  return m;
+}
 function forceReconnect() {
   if (!P || P.left || !P.ever) return;
   if (Date.now() - P.reconnectAt < 8000) return;
@@ -1373,14 +1436,17 @@ document.addEventListener('visibilitychange', () => {
 });
 
 /* --- orologio locale della domanda: si ferma quando la partita è in pausa ---
-   Un messaggio può arrivare in ritardo (picchi delle reti mobili): confrontando l'orario di invio dei battiti con
-   quello di arrivo, il telefono stima di quanto è in ritardo ogni domanda e la fa finire insieme a quella dell'organizzatore. */
+   Un messaggio può arrivare in ritardo (picchi delle reti mobili, o telefono rimasto bloccato con i messaggi in coda):
+   confrontando l'orario di invio dei battiti con quello di arrivo, il telefono stima di quanto è in ritardo ogni domanda
+   e la fa finire insieme a quella dell'organizzatore. Se l'ora del telefono viene cambiata, la stima riparte da capo. */
 function clockSample(ts) {
   if (!Number.isFinite(ts)) return;
+  const wall = Date.now() - performance.now(); // costante, a meno che qualcuno non cambi l'ora del telefono
+  if (P.wall === undefined || Math.abs(wall - P.wall) > 1000) { P.offs = []; P.wall = wall; }
   P.offs.push(ts - Date.now()); if (P.offs.length > 20) P.offs.shift();
   P.off = Math.max(...P.offs); // il campione più alto è quello arrivato col ritardo minimo
 }
-function transit(ts) { return Number.isFinite(ts) && P.offs.length ? Math.max(0, Math.min(4000, Date.now() + P.off - ts)) : 0; }
+function transit(ts) { return Number.isFinite(ts) && P.offs.length ? Math.max(0, Math.min(60000, Date.now() + P.off - ts)) : 0; }
 function qClock(m) { const now = performance.now(); return { n: m.n, dur: m.dur, base: m.dur - m.left + transit(m.ts), from: now, stop: m.hold ? now : 0 }; }
 function qElapsed() { const q = P && P.q; return q ? q.base + ((q.stop || performance.now()) - q.from) : 0; }
 function qLeft() { return P && P.q ? P.q.dur - qElapsed() : 0; }
@@ -1390,8 +1456,8 @@ function qResume() { if (P && P.q && P.q.stop) { P.q.from += performance.now() -
 function pickAnswer(n, c) {
   if (!P || P.mine) return false;
   if (qLeft() <= 0) { lockOptions('Tempo scaduto'); return false; } // schermo rimasto indietro (telefono appena riacceso)
-  P.mine = { n, c, ms: Math.round(qElapsed()), acked: false, sent: 0 };
-  tabAnswer.set({ code: P.code, n, c, ms: P.mine.ms });
+  P.mine = { g: P.game, n, c, ms: Math.round(qElapsed()), acked: false, sent: 0 };
+  tabAnswer.set({ code: P.code, g: P.game, n, c, ms: P.mine.ms });
   sendAnswer();
 }
 function sendAnswer() {
@@ -1417,6 +1483,7 @@ const HOLD_TEXT = {
   lobby: ['L\'organizzatore è uscito un attimo', 'La sala resta aperta: si parte quando torna.'],
   back: ['Si riparte…', 'L\'organizzatore è tornato: aspettiamo un attimo che tutti siano di nuovo collegati.'],
   restore: ['Si riparte…', 'L\'organizzatore ha riaperto la partita: aspettiamo un attimo che tutti siano di nuovo collegati.'],
+  net: ['Si riparte…', 'Si erano scollegati tutti: si riprende appena tutti sono di nuovo collegati.'],
   lost: ['Collegamento in pausa', 'Non sento l\'organizzatore: mi ricollego da solo. Se ha chiuso la pagina, si riprende appena la riapre.']
 };
 function updatePlayerHold() {
@@ -1425,7 +1492,7 @@ function updatePlayerHold() {
   const r = P.hostHold || ((quiet > QUIET_MS || (!connOpen() && quiet > 2500)) ? 'lost' : null);
   if (!r || onScreen('end')) { setHold(null); return; }
   const inGame = onScreen('game');
-  const text = HOLD_TEXT[r === 'away' && onScreen('wait') ? 'lobby' : r];
+  const text = HOLD_TEXT[r === 'away' && onScreen('wait') ? 'lobby' : r] || HOLD_TEXT.away;
   setHold({ t: text[0], p: text[1], exit: inGame, banner: !inGame });
 }
 function setHostHold(r) {
@@ -1461,15 +1528,19 @@ function onPlayerMsg(m) {
     case 'hb': setHostHold(m.hold); askSync(); break;
     case 'hold': setHostHold(m.r || 'away'); break;
     case 'resume': setHostHold(0); break;
-    case 'who': if (connOpen()) P.conn.send({ t: 'join', id: P.id, name: P.name, team: P.team }); break;
+    case 'who': if (connOpen()) P.conn.send(joinMsg()); break;
     case 'full':
       leaveGame(true); show('join');
       $('#j-status').textContent = 'La partita è al completo (' + MAX_PLAYERS + ' giocatori).';
       break;
     case 'welcome':
       P.id = m.id; P.name = m.name; P.team = m.team; P.teams = m.teams || [];
-      // la domanda sullo schermo è ormai chiusa: niente tocchi finché non arriva lo stato aggiornato
-      if (P.ph === 'question' && (m.ph !== 'question' || m.n !== P.n)) { P.q = null; P.mine = null; lockOptions(''); }
+      // rientro durante una domanda: il tempo rimasto lo dice lo stato che arriva subito dopo (il mio orologio può essere
+      // rimasto fermo o indietro), quindi niente tocchi fino ad allora; se la domanda è ormai un'altra, la mia risposta non vale più
+      if (P.ph === 'question') {
+        P.q = null; lockOptions('Un attimo…');
+        if (m.ph !== 'question' || m.n !== P.n) P.mine = null;
+      }
       $('#j-go').disabled = false;
       $('#w-hello').textContent = 'Ciao ' + P.name + '!';
       if (Array.isArray(m.chat)) { P.chat = m.chat.slice(-60).map(sanitizeMsg).filter(Boolean); renderChat('w-chat', P.chat, P.id, true); }
@@ -1535,13 +1606,13 @@ function onPlayerMsg(m) {
   }
 }
 function playerQuestion(m) {
-  if (P.mine && P.mine.n !== m.n) P.mine = null;
+  if (P.mine && (P.mine.n !== m.n || P.mine.g !== m.g)) P.mine = null;
   const saved = tabAnswer.get(); // risposta data un attimo prima di ricaricare la pagina
-  if (!P.mine && saved && saved.code === P.code && saved.n === m.n && Number.isInteger(saved.c)) P.mine = { n: m.n, c: saved.c, ms: saved.ms, acked: false, sent: 0 };
+  if (!P.mine && saved && saved.code === P.code && saved.n === m.n && saved.g === m.g && Number.isInteger(saved.c)) P.mine = { g: m.g, n: m.n, c: saved.c, ms: saved.ms, acked: false, sent: 0 };
   // l'organizzatore non ha (più) la mia risposta, per esempio dopo aver ricaricato la pagina: la rimando
   if (P.mine && m.mine === null) { P.mine.acked = false; P.mine.sent = 0; }
   const same = P.shownQ === m.n && P.ph === 'question' && questionShown();
-  Object.assign(P, { ph: 'question', n: m.n, q: qClock(m) });
+  Object.assign(P, { ph: 'question', n: m.n, game: m.g || '', q: qClock(m) });
   P.hostHold = m.hold || 0;
   const picked = Number.isInteger(m.mine) ? m.mine : P.mine ? P.mine.c : null;
   if (same) {

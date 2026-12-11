@@ -81,6 +81,13 @@ input:focus, select:focus { outline: none; border-color: var(--gold); }
 .menu .big:nth-child(3) { animation-delay: .12s; }
 .menu .big:nth-child(4) { animation-delay: .18s; }
 .foot { color: var(--muted); font-size: 13px; }
+.howto { width: min(420px, 100%); text-align: left; color: var(--muted); font-size: 15px; }
+.howto summary { cursor: pointer; text-align: center; font-weight: 700; color: var(--text); padding: 6px; list-style: none; }
+.howto summary::-webkit-details-marker { display: none; }
+.howto summary::after { content: ' ▾'; color: var(--gold); }
+.howto[open] summary::after { content: ' ▴'; }
+.howto ol { margin: 6px 0 0; padding: 12px 14px 12px 32px; background: var(--card); border-radius: var(--r); display: grid; gap: 6px; line-height: 1.4; }
+.howto b { color: var(--text); }
 @media (max-height: 640px) {
   #s-home { gap: 18px; }
   .logo { width: 72px; height: 72px; border-radius: 22px; }

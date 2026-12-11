@@ -6,6 +6,11 @@
 <meta name="theme-color" content="#0b1530">
 <meta name="description" content="Quiz a risposta multipla da giocare in compagnia: ognuno risponde dal proprio telefono.">
 <title>Quiz by Ebriel</title>
+<meta property="og:type" content="website">
+<meta property="og:locale" content="it_IT">
+<meta property="og:title" content="Quiz by Ebriel">
+<meta property="og:description" content="Il quiz di casa: ognuno risponde dal suo telefono. Entra con il codice della partita!">
+<meta property="og:image" content="icona-512.png">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icona.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icona-180.png">
@@ -29,6 +34,15 @@
       <button class="big" data-go="train">Allenamento</button>
       <button class="big ghost" data-go="ranks">Classifiche</button>
     </div>
+    <details class="howto">
+      <summary>Come si gioca</summary>
+      <ol>
+        <li>Chi organizza tocca <b>Crea partita</b> e mostra il codice o il QR.</li>
+        <li>Gli altri aprono questo sito sul telefono, toccano <b>Entra in una partita</b> e scrivono il codice.</li>
+        <li>Si risponde toccando A, B, C o D: la risposta giusta vale 500 punti, più fino a 500 se sei veloce.</li>
+        <li>C'è una TV o un PC? Aprite la partita lì e scegliete <b>È la TV</b>: le domande si vedono in grande e i telefoni diventano pulsantiere.</li>
+      </ol>
+    </details>
     <div id="h-resume" class="resume hidden">
       <p>Hai lasciato aperta la partita <b id="h-rcode"></b></p>
       <div class="row center"><button class="small" id="h-rgo">Riprendila</button><button class="small ghost" id="h-rno">Chiudila</button></div>
@@ -45,12 +59,12 @@
       <input id="c-newgroup" class="hidden" placeholder="Nome del gruppo, es. Famiglia" maxlength="24" aria-label="Nome del nuovo gruppo">
 
       <p class="lbl">Modalità</p>
-      <div class="seg" id="c-mode">
+      <div class="seg" id="c-mode" role="group" aria-label="Modalità">
         <button data-v="solo" class="on">Tutti contro tutti</button>
         <button data-v="teams">A squadre</button>
       </div>
       <div id="c-teams" class="hidden">
-        <div class="seg small" id="c-nteams">
+        <div class="seg small" id="c-nteams" role="group" aria-label="Numero di squadre">
           <button data-v="2" class="on">2 squadre</button>
           <button data-v="3">3</button>
           <button data-v="4">4</button>
@@ -59,14 +73,14 @@
       </div>
 
       <p class="lbl">Livello</p>
-      <div class="seg" id="c-level">
+      <div class="seg" id="c-level" role="group" aria-label="Livello">
         <button data-v="facile">Facile</button>
         <button data-v="misto">Misto</button>
         <button data-v="difficile" class="on">Difficile</button>
       </div>
 
       <p class="lbl">Domande</p>
-      <div class="seg" id="c-n">
+      <div class="seg" id="c-n" role="group" aria-label="Numero di domande">
         <button data-v="10">10</button>
         <button data-v="20" class="on">20</button>
         <button data-v="30">30</button>
@@ -74,7 +88,7 @@
       </div>
 
       <p class="lbl">Tempo per risposta</p>
-      <div class="seg" id="c-time">
+      <div class="seg" id="c-time" role="group" aria-label="Tempo per risposta">
         <button data-v="10">10 s</button>
         <button data-v="15" class="on">15 s</button>
         <button data-v="20">20 s</button>
@@ -82,10 +96,10 @@
       </div>
 
       <p class="lbl">Argomenti</p>
-      <div class="chips" id="c-cats"></div>
+      <div class="chips" id="c-cats" role="group" aria-label="Argomenti"></div>
 
       <p class="lbl">Questo dispositivo</p>
-      <div class="seg" id="c-screen">
+      <div class="seg" id="c-screen" role="group" aria-label="Questo dispositivo">
         <button data-v="play" class="on">Gioco anch'io</button>
         <button data-v="tv">È la TV / schermo grande</button>
       </div>
@@ -220,26 +234,26 @@
       <label class="lbl" for="t-name">Il tuo nome</label>
       <input id="t-name" maxlength="16" placeholder="Come ti chiami?" autocomplete="nickname">
       <p class="lbl">Livello</p>
-      <div class="seg" id="t-level">
+      <div class="seg" id="t-level" role="group" aria-label="Livello">
         <button data-v="facile">Facile</button>
         <button data-v="misto">Misto</button>
         <button data-v="difficile" class="on">Difficile</button>
       </div>
       <p class="lbl">Domande</p>
-      <div class="seg" id="t-n">
+      <div class="seg" id="t-n" role="group" aria-label="Numero di domande">
         <button data-v="10" class="on">10</button>
         <button data-v="20">20</button>
         <button data-v="30">30</button>
       </div>
       <p class="lbl">Tempo per risposta</p>
-      <div class="seg" id="t-time">
+      <div class="seg" id="t-time" role="group" aria-label="Tempo per risposta">
         <button data-v="10">10 s</button>
         <button data-v="15" class="on">15 s</button>
         <button data-v="20">20 s</button>
         <button data-v="0">Senza tempo</button>
       </div>
       <p class="lbl">Argomenti</p>
-      <div class="chips" id="t-cats"></div>
+      <div class="chips" id="t-cats" role="group" aria-label="Argomenti"></div>
       <button class="big primary" id="t-go">Inizia</button>
       <p class="hint" id="t-best"></p>
     </div>
