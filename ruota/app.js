@@ -296,7 +296,7 @@ function drawBulbs(g, r, n) {
 const W = { id: '', from: 0, to: 0, dur: 0, t0: 0, frame: 0, angle: 0, lastSlot: -1, sound: false };
 function wheelAngle(a) {
   W.angle = a;
-  $('#wheel-rot').setAttribute('transform', `rotate(${a.toFixed(2)})`);
+  $('#wrot').style.transform = 'rotate(' + a.toFixed(2) + 'deg)'; // livello a parte: la scheda video lo ruota senza ridisegnare il resto
   // linguetta: un perno appena passato la spinge di lato, poi torna al centro
   const ph = mod(a, 15); const moving = wheelSpinning();
   const defl = moving && ph < 6 ? 26 * (1 - ph / 6) : 0;
@@ -332,7 +332,6 @@ function render(s) {
   if (s.phase === 'lobby') { renderLobbyState(s); return; }
   if (s.phase === 'end') { renderEnd(s); return; }
   if (!onScreen('game')) show('game');
-  document.body.classList.toggle('special', !!s.special);
   const wk = (s.special ? 1 : 0) + ':' + (s.mult || 1);
   if (V.special !== wk) { V.special = wk; drawWheel($('#wheel-rot'), s.special, 100, true, s.mult || 1); wheelAngle(s.wheel.a); }
   $('#s-game').classList.toggle('double', (s.mult || 1) > 1);
@@ -355,7 +354,9 @@ function renderHeader(s) {
   const r = s.round;
   $('#g-round').textContent = r.kind === 'rapida' ? 'Rapida' : 'Manche ' + r.n + ' di ' + s.classics + ((s.mult || 1) > 1 ? ' · valori ×2' : '');
   $('#g-cat').textContent = r.cat;
-  const used = $('#g-used'); used.textContent = '';
+  const used = $('#g-used');
+  if (used.dataset.k === r.used + r.kind) return;
+  used.dataset.k = r.used + r.kind; used.textContent = '';
   Array.from(VOWELS + CONSONANTS).sort().forEach((l) => {
     const b = el('i', r.used.includes(l) ? 'u' : '', l);
     if (VOWELS.includes(l)) b.classList.add('v');

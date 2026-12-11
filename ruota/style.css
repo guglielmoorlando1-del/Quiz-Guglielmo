@@ -49,8 +49,6 @@ input:focus { outline: none; border-color: var(--gold); }
 /* ============================================================ home */
 .brand { text-align: center; margin: 4vh 0 22px; }
 .logo { width: 150px; height: 150px; filter: drop-shadow(0 10px 30px #0008); animation: spinlogo 14s linear infinite; }
-.logo .hub { fill: #fff; stroke: var(--gold); stroke-width: 2; }
-.logo .pin { fill: var(--gold); }
 @keyframes spinlogo { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .logo { animation: none; } }
 .brand h1 { margin: 10px 0 4px; font-size: 40px; letter-spacing: .5px; line-height: 1.05; }
@@ -111,18 +109,19 @@ body.tv .code { font-size: 96px; }
 .used i.u { background: transparent; color: #ffffff2e; text-decoration: line-through; }
 
 .wheelbox { position: relative; width: min(92vw, 420px); margin: 0 auto; display: none; }
-.wheelbox svg { display: block; width: 100%; height: auto; filter: drop-shadow(0 10px 30px #000a); }
-.wheelbox .hub { fill: #fff; stroke: var(--gold); stroke-width: 3; }
-.hubt { font-size: 9px; font-weight: 900; text-anchor: middle; fill: #2a1d62; letter-spacing: .5px; }
+.wheelbox svg { display: block; width: 100%; height: auto; }
+#wheel { position: relative; }
+.wbase { position: absolute; inset: 0; filter: drop-shadow(0 12px 28px #000b); }
+/* gli spicchi stanno su un livello che gira da solo (veloce anche sulle TV meno potenti) */
+.wrot { position: absolute; left: 9.677%; top: 11.111%; width: 80.645%; height: 79.365%; will-change: transform; transform-origin: 50% 50%; }
+.wrot svg { width: 100%; height: 100%; }
 .slott { fill: #fff; font-weight: 900; dominant-baseline: middle; text-anchor: start; paint-order: stroke; stroke: #0005; stroke-width: .6px; }
 .slott.dark { fill: #222; stroke: none; }
-.pointer { position: absolute; top: -6px; left: 50%; width: 0; height: 0; transform: translateX(-50%); border-left: 13px solid transparent; border-right: 13px solid transparent; border-top: 26px solid var(--gold); filter: drop-shadow(0 3px 3px #0009); }
 /* sul telefono: ruota piccola sopra i pulsanti se c'è spazio; mentre gira diventa grande al centro */
 @media (max-width: 899px) {
   .stage { display: contents; }
   #s-game > .gbar { order: 0; } .boardwrap { order: 1; } .msgrow { order: 2; } .players { order: 3; } .wheelbox { order: 4; } .ctl { order: 5; }
   .wheelbox { display: block; width: clamp(0px, calc(100dvh - 610px), 74vw); margin: 4px auto 0; }
-  .wheelbox .pointer { border-left-width: 9px; border-right-width: 9px; border-top-width: 18px; top: -4px; }
 }
 @media (max-width: 899px) and (max-height: 760px) { .wheelbox { display: none; } }
 @media (max-width: 899px) { .pl { padding: 4px 6px; } .pb { font-size: 16px; } .pt { font-size: 11px; } }
@@ -249,12 +248,12 @@ body::after { content: ""; position: fixed; inset: 0; z-index: -1; pointer-event
 .logo { width: 190px; height: 190px; }
 
 /* ruota */
-#wheel .base { fill: #2a1650; stroke: #0006; stroke-width: 2; }
+.wbase .base { fill: #2a1650; stroke: #0006; stroke-width: 2; }
 .gloss { fill: url(#g-gloss); pointer-events: none; }
 .rim { fill: none; stroke: url(#g-rim); stroke-width: 9; filter: drop-shadow(0 0 2px #0008); }
 .logo .rim { stroke-width: 5; }
 .peg { fill: #fdfdfd; stroke: #8a8a8a; stroke-width: .5; }
-.bulb { fill: #fff3c4; filter: drop-shadow(0 0 2px #ffd76a); animation: bulb 1.2s steps(1) infinite; }
+.bulb { fill: #fff3c4; stroke: #ffd76a66; stroke-width: 1.5; animation: bulb 1.2s steps(1) infinite; }
 .bulb.b1 { animation-delay: .6s; }
 @keyframes bulb { 0% { fill: #fff8dc; opacity: 1; } 50% { fill: #b9862a; opacity: .55; } }
 #s-game.spinning .bulb, .logo .bulb { animation-duration: .36s; }
@@ -266,7 +265,6 @@ body::after { content: ""; position: fixed; inset: 0; z-index: -1; pointer-event
 .logo .pin { fill: url(#g-flap); stroke: #7a5200; stroke-width: .8; }
 .flap { fill: url(#g-flap); stroke: #6b4700; stroke-width: 1; filter: drop-shadow(0 3px 2px #0009); }
 .flappin { fill: #fff; stroke: #6b4700; stroke-width: 1; }
-.pointer { display: none; }
 .slott { font-weight: 900; letter-spacing: .3px; }
 #s-game.double .slott:not(.sp) { fill: #fff6c8; }
 

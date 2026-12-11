@@ -46,7 +46,8 @@
         <li>Ognuno apre questo sito sul telefono, tocca <b>Entra in una partita</b> e scrive il codice (o inquadra il QR).</li>
         <li>Al tuo turno <b>giri la ruota</b> e chiami una consonante: vinci il valore uscito per ogni volta che la lettera compare. Puoi anche <b>comprare una vocale</b> (500) o <b>dare la soluzione</b>.</li>
         <li>Se la lettera non c'è, esce <b>Passa</b> o sbagli la soluzione, il turno passa al prossimo. Con <b>Bancarotta</b> perdi anche quanto hai vinto nella manche. Il <b>Jolly</b> ti salva il turno una volta.</li>
-        <li>Chi indovina la frase incassa il montepremi della manche. Nella <b>Rapida</b> le lettere si scoprono da sole: prenota per primo e risolvi!</li>
+        <li>Chi indovina la frase incassa il montepremi della manche (almeno 1.000). Nell'<b>ultima manche</b> i valori della ruota sono <b>doppi</b>.</li>
+        <li>Nella <b>Rapida</b> le lettere si scoprono da sole: prenota per primo e risolvi!</li>
       </ol>
     </details>
     <div id="h-resume" class="resume hidden">
@@ -147,14 +148,13 @@
     <div class="stage">
       <div class="boardwrap"><div class="boardframe"><div class="marquee" aria-hidden="true"></div><div id="board" class="board" aria-live="polite"></div></div><div id="g-used" class="used" aria-label="Lettere già chiamate"></div></div>
       <div class="wheelbox" id="wheelbox">
+        <svg class="wbase" viewBox="-124 -128 248 252" aria-hidden="true"><circle r="117" class="base"></circle></svg>
+        <div class="wrot" id="wrot"><svg viewBox="-100 -100 200 200" aria-hidden="true"><g id="wheel-rot"></g></svg></div>
         <svg id="wheel" viewBox="-124 -128 248 252" role="img" aria-label="Ruota">
-
-          <circle r="117" class="base"></circle>
-          <g id="wheel-rot"></g>
           <circle r="100" class="gloss"></circle>
           <circle r="106" class="rim"></circle>
           <g id="bulbs"></g>
-          <circle r="22" class="hub"></circle><circle r="15" class="hub2"></circle><text id="hub-t" class="hubt" y="4">RINO</text>
+          <circle r="22" class="hub"></circle><circle r="15" class="hub2"></circle><text class="hubt" y="4">RINO</text>
           <path id="flap" class="flap" d="M-8,-124 h16 l-8,22 z"></path><circle cx="0" cy="-118" r="3.2" class="flappin"></circle>
         </svg>
       </div>

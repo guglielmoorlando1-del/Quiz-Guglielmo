@@ -14,6 +14,8 @@ Il gioco della ruota da fare in compagnia, nel browser: niente da installare.
 - **Risolvi**: scrivi la frase (accenti, apostrofi e maiuscole non contano; nelle frasi lunghe un errore di battitura è perdonato).
 - Lettera assente, *Passa*, soluzione sbagliata o tempo scaduto: il turno passa. *Bancarotta* azzera anche il montepremi della manche. Il **Jolly** salva il turno una volta.
 - Chi indovina incassa il montepremi della manche (almeno 1.000); gli altri lo perdono.
+- Nell'ultima manche (con almeno 3 manche classiche) i valori della ruota sono doppi.
+- Quando restano solo vocali si possono comprare anche senza 500 in cassa.
 
 ## Collegamento
 Il dispositivo che crea la partita fa da centrale: i telefoni si collegano direttamente a lui (WebRTC con PeerJS). Il servizio pubblico di PeerJS serve solo a "presentare" i dispositivi. Se chi organizza esce dalla pagina la partita va in pausa; se la ricarica, riparte con gli stessi montepremi. Chi perde la rete rientra da solo.
