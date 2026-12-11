@@ -18,6 +18,11 @@ Quiz a risposta multipla da giocare in compagnia: ognuno risponde dal proprio te
 Le circa 1.450 domande sono in `domande.js` (facili) e `domande_difficili.js`: per aggiungerne basta una riga nel formato
 `['categoria', 'Domanda?', 'Risposta giusta', 'Sbagliata', 'Sbagliata', 'Sbagliata']`.
 Le quattro risposte vanno scritte con la stessa forma e lunghezza simile, così che quella giusta non si riconosca
-dall'aspetto. `domande_storico.js` serve solo a convertire la memoria delle domande salvata dalle versioni precedenti.
+dall'aspetto.
+
+Per caricarsi in fretta anche con rete scarsa, la pagina scarica solo `app.js` e la libreria di collegamento: le domande
+arrivano quando servono (home, nuova partita, allenamento), il generatore di QR solo quando si apre una sala, e
+`domande_storico.js` solo una volta, per convertire la memoria delle domande salvata dalle versioni precedenti.
+Chi entra in una partita da link scarica meno della metà dei dati.
 
 Il collegamento tra i telefoni usa WebRTC tramite [PeerJS](https://peerjs.com).

@@ -228,7 +228,7 @@ input:focus, select:focus { outline: none; border-color: var(--gold); }
 
 /* ============================================================ avvisi: partita in pausa, partita da riprendere, messaggi */
 /* pausa (organizzatore uscito dalla pagina): a tutto schermo in partita, striscia in alto altrove */
-.hold { position: fixed; inset: 0; z-index: 25; display: grid; place-items: center; padding: 20px; background: #0b1530eb; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); animation: fadein .25s ease both; }
+.hold { position: fixed; inset: 0; z-index: 25; display: grid; place-items: center; padding: 20px; background: #0b1530eb; animation: fadein .25s ease both; }
 .holdbox { width: min(440px, 100%); display: grid; gap: 14px; justify-items: center; text-align: center; background: var(--bg2); border: 2px solid var(--line); border-radius: 22px; padding: 26px 22px; box-shadow: 0 20px 60px #0008; }
 .holdbox h3 { margin: 0 0 6px; font-size: 24px; }
 .holdbox p { margin: 0; color: var(--muted); line-height: 1.4; }
@@ -245,7 +245,7 @@ input:focus, select:focus { outline: none; border-color: var(--gold); }
 .resume { width: min(420px, 100%); background: var(--card); border: 2px solid var(--gold); border-radius: var(--r); padding: 14px; text-align: center; animation: rise .4s ease both; }
 .resume p { margin: 0 0 10px; font-weight: 600; }
 .resume b { color: var(--gold); letter-spacing: 2px; }
-.toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #000d; padding: 12px 18px; border-radius: 12px; font-weight: 600; z-index: 30; max-width: 90vw; text-align: center; }
+.toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #000d; padding: 12px 18px; border-radius: 12px; font-weight: 600; z-index: 30; max-width: 90vw; text-align: center; pointer-events: none; }
 
 /* ============================================================ TV: tutto più grande */
 body.tv .question { font-size: clamp(30px, 4.2vw, 64px); }
@@ -305,4 +305,15 @@ body.tv .pod.p1 .blk { height: 200px; } body.tv .pod.p2 .blk { height: 150px; } 
 @keyframes fall { to { transform: translateY(110vh) rotate(720deg); } }
 @keyframes shrink { from { transform: scaleX(1); } to { transform: scaleX(0); } }
 @keyframes fadein { from { opacity: 0; } to { opacity: 1; } }
+/* domanda lunga su telefono piccolo: testo un po' più compatto finché tutto sta nello schermo (fitGame) */
+#s-game.fit1 { gap: 8px; }
+#s-game.fit1 .question { font-size: clamp(18px, 4.8vw, 28px); padding: 14px; margin: 4px 0; border-radius: 18px; }
+#s-game.fit1 .opts { gap: 8px; }
+#s-game.fit1 .opt { padding: 10px 12px; min-height: 52px; gap: 10px; font-size: clamp(15px, 4.1vw, 20px); }
+#s-game.fit1 .opt .k { width: 32px; height: 32px; }
+#s-game.fit1 .gfoot { min-height: 24px; }
+#s-game.fit1 .feedback { font-size: 18px; margin: 2px 0; }
+#s-game.fit2 .question { font-size: clamp(16px, 4.3vw, 24px); padding: 10px 12px; }
+#s-game.fit2 .opt { padding: 8px 10px; min-height: 44px; font-size: clamp(14px, 3.8vw, 18px); }
+#s-game.fit2 .qwrap { min-height: 0; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; } }

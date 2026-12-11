@@ -110,13 +110,24 @@ function toast(msg, ms) {
 function show(name) {
   $$('.screen').forEach((s) => s.classList.toggle('on', s.id === 's-' + name));
   window.scrollTo(0, 0);
+  if (name === 'home' && !ALL) loadBank(); // si riprova da solo quando serve davvero
+  if (name === 'game') fitGame();
 }
 function onScreen(name) { return $('#s-' + name).classList.contains('on'); }
 
 let audioCtx = null;
-function beep(kind) {
+// i browser fanno suonare solo dopo un tocco: preparo l'audio al primo tocco sulla pagina
+function audioReady() {
   try {
     audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+  } catch (e) { audioCtx = null; }
+  return audioCtx;
+}
+document.addEventListener('pointerdown', () => { if (!audioCtx || audioCtx.state !== 'running') audioReady(); }, { passive: true });
+function beep(kind) {
+  try {
+    if (!audioReady() || audioCtx.state !== 'running') return;
     const notes = kind === 'ok' ? [660, 880] : kind === 'ko' ? [260, 190] : [520];
     notes.forEach((f, i) => {
       const o = audioCtx.createOscillator(); const g = audioCtx.createGain();
@@ -128,7 +139,7 @@ function beep(kind) {
     });
   } catch (e) { /* audio non disponibile */ }
 }
-// schermo sempre acceso durante la partita
+// schermo sempre acceso durante la partita (e solo durante: finita la partita il telefono torna a spegnersi da solo)
 let wakeLock = null;
 async function keepAwake() {
   try {
@@ -138,13 +149,47 @@ async function keepAwake() {
     }
   } catch (e) { /* non supportato */ }
 }
+function letSleep() { if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; } }
 
 /* ================================================================ 3. domande e punti */
+/* file caricati solo quando servono: chi entra in una partita non scarica né le domande né il generatore di QR.
+   done(ok) viene chiamata a file pronto (ok = true) o non raggiungibile (ok = false: si potrà riprovare). */
+const loading = {};
+function loadScript(src, ready, done) {
+  if (ready()) { done(true); return; }
+  if (loading[src]) { loading[src].push(done); return; }
+  loading[src] = [done];
+  const s = document.createElement('script');
+  s.src = src; s.async = false; // eseguiti nell'ordine in cui li chiedo
+  const finish = (ok) => { const cbs = loading[src] || []; delete loading[src]; if (!ok) s.remove(); cbs.forEach((f) => f(ok)); };
+  s.onload = () => finish(ready());
+  s.onerror = () => finish(false);
+  document.head.appendChild(s);
+}
 // archivio completo: prima le facili (domande.js), poi le difficili (domande_difficili.js)
-const ALL = DOMANDE.concat(typeof DOMANDE_DIFFICILI !== 'undefined' ? DOMANDE_DIFFICILI : []);
+let ALL = null;
+let QID = [];
+function loadBank(done) {
+  if (ALL) { if (done) done(true); return; }
+  let left = 2; let good = true;
+  const step = (ok) => {
+    good = good && ok;
+    if (--left) return;
+    if (good && !ALL) {
+      ALL = DOMANDE.concat(DOMANDE_DIFFICILI);
+      QID = ALL.map(qid);
+      $('#qcount').textContent = fmt(ALL.length) + ' domande in ' + Object.keys(CATEGORIE).length + ' categorie';
+    }
+    if (done) done(!!ALL);
+  };
+  loadScript('domande.js', () => typeof DOMANDE !== 'undefined', step);
+  loadScript('domande_difficili.js', () => typeof DOMANDE_DIFFICILI !== 'undefined', step);
+}
+function bankError() { toast('Non riesco a caricare le domande: controlla la connessione e riprova', 4500); }
 function levelOk(i, level) { return level === 'misto' || (i < DOMANDE.length ? 'facile' : 'difficile') === level; }
-function catName(c) { return (CATEGORIE[c] && CATEGORIE[c].nome) || c; }
-function catLabel(c) { return (CATEGORIE[c] ? CATEGORIE[c].icona + ' ' : '') + catName(c); }
+function catInfo(c) { return typeof CATEGORIE !== 'undefined' && CATEGORIE[c] ? CATEGORIE[c] : null; }
+function catName(c) { const k = catInfo(c); return k ? k.nome : c; }
+function catLabel(c) { const k = catInfo(c); return (k ? k.icona + ' ' : '') + catName(c); }
 // identificativo stabile di una domanda (non cambia se l'archivio si allunga o si riordina)
 function qid(d) {
   const s = (d[1] + '|' + d[2]).normalize('NFC').toLowerCase().replace(/\s+/g, ' ').trim();
@@ -152,11 +197,10 @@ function qid(d) {
   for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
   return h.toString(36);
 }
-const QID = ALL.map(qid);
 function buildQuestion(i) {
   const d = ALL[i];
   const opts = shuffle([d[2], d[3], d[4], d[5]]);
-  return { id: QID[i], cat: d[0], text: d[1], opts, correct: opts.indexOf(d[2]) };
+  return { id: QID[i], cat: d[0], catName: catName(d[0]), catLabel: catLabel(d[0]), text: d[1], opts, correct: opts.indexOf(d[2]) };
 }
 /* Domande già uscite su QUESTO dispositivo (partite di tutti i gruppi e allenamento): per ognuna ricordo "quando"
    (un contatore che cresce). Si scelgono prima le domande mai viste, poi quelle uscite da più tempo. */
@@ -172,16 +216,28 @@ function pickQuestions(n, cats, level) {
   shuffle(pool).sort((a, b) => (seen[QID[a]] || 0) - (seen[QID[b]] || 0)); // ordinamento stabile: a parità resta il caso
   return pool.slice(0, n).map(buildQuestion);
 }
-// una volta sola: lo storico delle versioni precedenti (posizioni nell'archivio, per gruppo) diventa lo storico unico
+/* una volta sola: lo storico delle versioni precedenti (posizioni nell'archivio, per gruppo e per l'allenamento) diventa
+   lo storico unico, poi i dati vecchi si buttano. Il file di conversione si scarica solo se c'è davvero qualcosa da convertire. */
 function migrateSeen() {
-  if (store.get(KEY.seenV, 0) >= 1) return;
-  const old = typeof DOMANDE_STORICO !== 'undefined' ? DOMANDE_STORICO : [];
-  const seen = seenMap(); let n = store.get(KEY.seenN, 0);
-  const add = (list) => (Array.isArray(list) ? list : []).forEach((i) => { const id = Number.isInteger(i) ? old[i] : null; if (id && !seen[id]) seen[id] = ++n; });
-  const g = groups();
-  Object.values(g).sort((a, b) => (a.last || 0) - (b.last || 0)).forEach((x) => add(x && x.used));
-  add(store.get(KEY.trainUsed, []));
-  store.set(KEY.seen, seen); store.set(KEY.seenN, n); store.set(KEY.seenV, 1);
+  const g = groups(); const train = store.get(KEY.trainUsed, null);
+  const has = (l) => Array.isArray(l) && l.length > 0;
+  const finish = () => {
+    const cur = groups(); // riletti adesso: nel frattempo può essersi salvata una partita
+    Object.values(cur).forEach((x) => { if (x) delete x.used; });
+    saveGroups(cur); store.del(KEY.trainUsed); store.set(KEY.seenV, 1);
+  };
+  const legacy = train !== null || Object.values(g).some((x) => x && 'used' in x);
+  if (store.get(KEY.seenV, 0) >= 1) { if (legacy) finish(); return; }
+  if (!has(train) && !Object.values(g).some((x) => x && has(x.used))) { finish(); return; }
+  loadScript('domande_storico.js', () => typeof DOMANDE_STORICO !== 'undefined', (ok) => {
+    if (!ok) return; // senza rete: riprovo alla prossima apertura
+    const seen = seenMap(); let n = store.get(KEY.seenN, 0);
+    const add = (list) => (Array.isArray(list) ? list : []).forEach((i) => { const id = Number.isInteger(i) ? DOMANDE_STORICO[i] : null; if (id && !seen[id]) seen[id] = ++n; });
+    Object.values(g).sort((a, b) => (a.last || 0) - (b.last || 0)).forEach((x) => add(x && x.used));
+    add(train);
+    store.set(KEY.seen, seen); store.set(KEY.seenN, n);
+    finish();
+  });
 }
 // 500 punti per la risposta esatta + fino a 500 di bonus velocità
 function points(ms, dur) {
@@ -199,7 +255,12 @@ $$('.seg').forEach((seg) => seg.addEventListener('click', (e) => {
 }));
 function selectedCats(box) { return Array.from(box.querySelectorAll('button.on')).map((b) => b.dataset.v); }
 function renderCats(box, level) {
-  const saved = box.children.length ? selectedCats(box) : store.get(KEY.cats, null);
+  const saved = box.querySelector('button') ? selectedCats(box) : store.get(KEY.cats, null);
+  if (!ALL) {
+    if (!box.querySelector('button')) { box.textContent = ''; box.appendChild(el('p', 'hint', 'Carico le domande…')); }
+    loadBank((ok) => { if (ok) renderCats(box, segValue(box.id === 'c-cats' ? 'c-level' : 't-level')); else bankError(); });
+    return;
+  }
   box.textContent = '';
   Object.keys(CATEGORIE).forEach((c) => {
     let n = 0; ALL.forEach((d, i) => { if (d[0] === c && levelOk(i, level)) n++; });
@@ -313,7 +374,18 @@ function renderQuestion(q, mode, timing, onPick) {
   if (Number.isInteger(q.picked)) markPicked(q.picked);
   $('#g-answered').classList.toggle('hidden', !H);
   startCountdown(timing.left, timing.dur, () => lockOptions('Tempo scaduto'));
+  fitGame();
 }
+// telefoni piccoli e domande lunghe: se domanda e risposte non stanno nello schermo, rimpicciolisco un po' il testo
+function fitGame() {
+  const g = $('#s-game');
+  g.classList.remove('fit1', 'fit2');
+  const over = () => document.documentElement.scrollHeight > window.innerHeight + 1;
+  if (!g.classList.contains('on')) return;
+  if (over()) { g.classList.add('fit1'); if (over()) g.classList.add('fit2'); }
+}
+let fitFrame = 0;
+window.addEventListener('resize', () => { cancelAnimationFrame(fitFrame); fitFrame = requestAnimationFrame(() => { if (onScreen('game')) fitGame(); }); });
 function markPicked(i) {
   optLocked = true;
   $$('#g-opts .opt').forEach((o, j) => { o.classList.toggle('picked', j === i); o.classList.toggle('dim', j !== i); });
@@ -509,6 +581,7 @@ $('#c-open').addEventListener('click', () => {
   let group = $('#c-group').value;
   if (group === '__new') group = cleanGroup($('#c-newgroup').value);
   if (!group) { toast('Dai un nome al gruppo'); return; }
+  if (!ALL) { toast('Un attimo: sto caricando le domande…'); loadBank((ok) => { if (!ok) bankError(); }); return; }
   const cats = selectedCats($('#c-cats'));
   if (!cats.length) { toast('Scegli almeno un argomento'); return; }
   const tv = segValue('c-screen') === 'tv';
@@ -584,12 +657,7 @@ function startPeer(code) {
     H.peerOpenAt = Date.now();
     $('#l-code').textContent = H.code;
     $('#l-status').textContent = 'Pronto. Aspetto i giocatori…';
-    if (!$('#l-qr').firstChild) {
-      try {
-        const qr = qrcode(0, 'M'); qr.addData(baseUrl() + '?p=' + H.code); qr.make();
-        $('#l-qr').innerHTML = qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true }); // SVG generato dalla libreria, non da input esterni
-      } catch (e) { /* QR facoltativo */ }
-    }
+    showQr(H.code);
     if (H.hold) holdTick();
     saveHost(true);
   });
@@ -609,6 +677,16 @@ function startPeer(code) {
       $('#l-status').textContent = 'Collegamento al servizio instabile: chi è già dentro continua a giocare. Riprovo…';
       setTimeout(() => { if (H && H.peer === peer) retrySignal(peer); }, 2000);
     }
+  });
+}
+function showQr(code) {
+  if ($('#l-qr').firstChild) return;
+  loadScript('lib/qrcode.min.js', () => typeof qrcode !== 'undefined', (ok) => {
+    if (!ok || !H || H.code !== code || $('#l-qr').firstChild) return; // il QR è facoltativo: restano codice e link
+    try {
+      const qr = qrcode(0, 'M'); qr.addData(baseUrl() + '?p=' + code); qr.make();
+      $('#l-qr').innerHTML = qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true }); // SVG generato dalla libreria, non da input esterni
+    } catch (e) { /* QR facoltativo */ }
   });
 }
 function setupHostConn(conn) {
@@ -778,7 +856,7 @@ function closeRoom() {
   const peer = H.peer; H = null;
   store.del(KEY.host); tabMark.del();
   setTimeout(() => { try { if (peer) peer.destroy(); } catch (e) { /* ignorato */ } }, 300);
-  stopCountdown(); hideIntro(); setHold(null);
+  stopCountdown(); hideIntro(); setHold(null); letSleep();
   document.body.classList.remove('tv');
   show('home');
 }
@@ -801,6 +879,7 @@ setupChat('l-chat', (t) => hostChat('host', t));
 /* --- partita --- */
 function startGame() {
   if (!H || H.phase !== 'lobby') return;
+  if (!ALL) { loadBank((ok) => { if (ok) startGame(); else bankError(); }); return; } // sala ripristinata dopo un ricaricamento: l'archivio arriva tra un attimo
   const list = pickQuestions(H.settings.n, H.settings.cats, H.settings.level);
   if (!list.length) { toast('Nessuna domanda con questi argomenti e questo livello'); return; }
   H.t.clear('ready'); H.readyLeft = 0;
@@ -811,12 +890,12 @@ function startGame() {
   broadcast({ t: 'start' });
   nextQuestion();
 }
-function introMsg() { return { t: 'intro', n: H.qi, total: H.qs.length, cat: catLabel(H.qs[H.qi].cat) }; }
+function introMsg() { return { t: 'intro', n: H.qi, total: H.qs.length, cat: H.qs[H.qi].catLabel || catLabel(H.qs[H.qi].cat) }; }
 // tempo trascorso della domanda: in pausa resta fermo
 function elapsed() { return (H.hold ? H.hold.since : Date.now()) - H.qStart; }
 function questionMsg(p) {
   const q = H.qs[H.qi]; const a = p && H.answers[p.id];
-  return { t: 'q', n: H.qi, total: H.qs.length, cat: catName(q.cat), text: H.settings.showText ? q.text : null, opts: H.settings.showText ? q.opts : null,
+  return { t: 'q', n: H.qi, total: H.qs.length, cat: q.catName || catName(q.cat), text: H.settings.showText ? q.text : null, opts: H.settings.showText ? q.opts : null,
     dur: H.dur, left: Math.max(0, H.dur - elapsed()), mine: a ? a.c : null, hold: holdReason(), ts: Date.now() };
 }
 function nextQuestion() {
@@ -843,7 +922,7 @@ function beginQuestion() {
 }
 function hostQuestionView() {
   const q = H.qs[H.qi]; const mine = H.answers.host;
-  renderQuestion({ n: H.qi, total: H.qs.length, cat: catName(q.cat), text: q.text, opts: q.opts, picked: mine ? mine.c : null },
+  renderQuestion({ n: H.qi, total: H.qs.length, cat: q.catName || catName(q.cat), text: q.text, opts: q.opts, picked: mine ? mine.c : null },
     H.settings.tv ? 'tv' : 'play', { left: () => (H ? H.dur - elapsed() : 0), dur: H.dur }, hostPick);
   hostCtl.classList.add('hidden');
   renderAnswered();
@@ -1366,7 +1445,7 @@ function leaveGame(silent) {
   const peer = P.peer; P = null;
   store.del(KEY.join); tabMark.del();
   setTimeout(() => { try { if (peer) peer.destroy(); } catch (e) { /* ignorato */ } }, 300);
-  stopCountdown(); hideIntro(); setHold(null);
+  stopCountdown(); hideIntro(); setHold(null); letSleep();
   $('#j-go').disabled = false;
   if (!silent) show('home');
 }
@@ -1521,6 +1600,7 @@ $('#t-name').addEventListener('input', showBest);
 $('#t-go').addEventListener('click', () => {
   const name = cleanName($('#t-name').value);
   if (!name) { toast('Scrivi il tuo nome'); return; }
+  if (!ALL) { toast('Un attimo: sto caricando le domande…'); loadBank((ok) => { if (!ok) bankError(); }); return; }
   const cats = selectedCats($('#t-cats'));
   if (!cats.length) { toast('Scegli almeno un argomento'); return; }
   const level = segValue('t-level');
@@ -1539,7 +1619,7 @@ function trainNext() {
   if (T.qi >= T.qs.length) { trainEnd(); return; }
   T.phase = 'intro';
   const q = T.qs[T.qi];
-  showIntro(T.qi, T.qs.length, catLabel(q.cat));
+  showIntro(T.qi, T.qs.length, q.catLabel);
   T.t.once('intro', INTRO_MS, () => trainBegin(q));
 }
 function trainBegin(q) {
@@ -1547,7 +1627,7 @@ function trainBegin(q) {
   T.phase = 'q';
   T.start = performance.now();
   markSeen(q.id);
-  renderQuestion({ n: T.qi, total: T.qs.length, cat: catName(q.cat), text: q.text, opts: q.opts, picked: null }, 'play',
+  renderQuestion({ n: T.qi, total: T.qs.length, cat: q.catName, text: q.text, opts: q.opts, picked: null }, 'play',
     { left: () => (T ? T.time - (performance.now() - T.start) : 0), dur: T.time }, trainAnswer);
   hostCtl.classList.add('hidden');
   $('#g-score').textContent = fmt(T.score) + ' pt';
@@ -1576,11 +1656,11 @@ function trainEnd() {
   showEnd({ ranking: [{ id: 'me', name: T.name, score: T.score, correct: T.correct }], teams: null, total: T.qs.length }, 'me',
     (record ? 'Nuovo record personale! ' : 'Record: ' + fmt(rec.best) + ' pt. ') + T.correct + ' risposte esatte su ' + T.qs.length + '.', false);
   $('#g-pause').classList.remove('hidden');
-  T = null;
+  T = null; letSleep();
 }
 function stopTraining() {
   if (T) T.t.clearAll();
-  T = null; stopCountdown(); hideIntro(); show('home');
+  T = null; stopCountdown(); hideIntro(); letSleep(); show('home');
 }
 
 /* ================================================================ 11. CLASSIFICHE */
@@ -1647,9 +1727,9 @@ $('#r-file').addEventListener('change', async (e) => {
     saveGroups(mine);
     if (data.train && typeof data.train === 'object') store.set(KEY.train, Object.assign(store.get(KEY.train, {}), data.train));
     // domande già uscite sull'altro dispositivo: le segno come viste anche qui (da riproporre per ultime)
-    if (data.seen && typeof data.seen === 'object') {
-      const seen = seenMap(); let n = store.get(KEY.seenN, 0);
-      Object.keys(data.seen).sort((a, b) => (+data.seen[a] || 0) - (+data.seen[b] || 0)).forEach((id) => { if (!seen[id] && QID.includes(id)) seen[id] = ++n; });
+    if (data.seen && typeof data.seen === 'object' && await new Promise((r) => loadBank(r))) {
+      const known = new Set(QID); const seen = seenMap(); let n = store.get(KEY.seenN, 0);
+      Object.keys(data.seen).sort((a, b) => (+data.seen[a] || 0) - (+data.seen[b] || 0)).forEach((id) => { if (!seen[id] && known.has(id)) seen[id] = ++n; });
       store.set(KEY.seen, seen); store.set(KEY.seenN, n);
     }
     toast('Classifiche caricate');
@@ -1665,7 +1745,6 @@ $('#r-delete').addEventListener('click', () => {
 /* ================================================================ 12. avvio */
 (function init() {
   migrateSeen();
-  $('#qcount').textContent = fmt(ALL.length) + ' domande in ' + Object.keys(CATEGORIE).length + ' categorie';
   const code = new URLSearchParams(location.search).get('p');
   const mark = tabMark.get();
   const hs = store.get(KEY.host, null);
@@ -1675,7 +1754,8 @@ $('#r-delete').addEventListener('click', () => {
     go('join');
     history.replaceState(null, '', location.pathname + (SRV ? '?srv=' + SRV.host + ':' + SRV.port : ''));
   } else if (validSnapshot(hs) && mark === 'host:' + hs.code && restoreHost(hs)) {
-    // questa scheda stava ospitando la partita ed è stata ricaricata: riapro la sala da sola
+    // questa scheda stava ospitando la partita ed è stata ricaricata: riapro la sala da sola (le domande servono per la rivincita)
+    loadBank(); // se non arriva, riprovo alla rivincita
   } else if (sj && mark === 'player:' + sj.code && Date.now() - (+sj.at || 0) < KEEP_MS && validCode(sj.code) && cleanName(sj.name)) {
     joinGame(sj.code, cleanName(sj.name), true); // giocatore che ha ricaricato la pagina: rientro da solo
   } else {
