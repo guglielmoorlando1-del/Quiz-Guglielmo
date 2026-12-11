@@ -27,7 +27,7 @@ Quiz a risposta multipla da giocare in compagnia: ognuno risponde dal proprio te
 
 ## Domande
 
-Le circa 1.450 domande sono in `domande.js` (facili) e `domande_difficili.js`: per aggiungerne basta una riga nel formato
+Le circa 1.950 domande sono in `domande.js` (facili) e `domande_difficili.js`: per aggiungerne basta una riga nel formato
 `['categoria', 'Domanda?', 'Risposta giusta', 'Sbagliata', 'Sbagliata', 'Sbagliata']`.
 Le quattro risposte vanno scritte con la stessa forma e lunghezza simile, così che quella giusta non si riconosca
 dall'aspetto.
