@@ -12,7 +12,12 @@ Quiz a risposta multipla da giocare in compagnia: ognuno risponde dal proprio te
   al suo ritorno; se ricarica o chiude la scheda, riaprendo il sito ritrova la partita con lo stesso codice e gli
   stessi punteggi, e i giocatori rientrano da soli.
 
-Le domande sono in `domande.js` (facili) e `domande_difficili.js`: per aggiungerne basta una riga nel formato
+- **Niente domande ripetute**: il dispositivo che crea le partite ricorda le domande già uscite (in tutti i gruppi e
+  nell'allenamento) e propone sempre prima quelle mai viste, poi quelle uscite da più tempo.
+
+Le circa 1.450 domande sono in `domande.js` (facili) e `domande_difficili.js`: per aggiungerne basta una riga nel formato
 `['categoria', 'Domanda?', 'Risposta giusta', 'Sbagliata', 'Sbagliata', 'Sbagliata']`.
+Le quattro risposte vanno scritte con la stessa forma e lunghezza simile, così che quella giusta non si riconosca
+dall'aspetto. `domande_storico.js` serve solo a convertire la memoria delle domande salvata dalle versioni precedenti.
 
 Il collegamento tra i telefoni usa WebRTC tramite [PeerJS](https://peerjs.com).

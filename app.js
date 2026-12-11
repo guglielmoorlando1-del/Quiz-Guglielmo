@@ -26,6 +26,7 @@ const GRACE_MS = 900;       // tolleranza di rete dopo lo scadere del tempo
 const ALL_IN_MS = 500;      // tutti hanno risposto: risultati dopo mezzo secondo
 const HB_MS = 2000;         // battito dell'organizzatore verso tutti
 const RESEND_MS = 1500;     // risposta non confermata: la rimando
+const ACK_WAIT_MS = 2500;   // risposta senza conferma e canale già chiuso: mi ricollego subito, senza aspettare il controllo periodico
 const ABSENT_MS = 12000;    // giocatore muto da 12 s: non lo aspetto più (torna appena si rifà vivo)
 const DROP_MS = 6000;       // collegamento caduto durante una domanda: lo aspetto ancora 6 s prima di chiuderla
 const QUIET_MS = 6000;      // il giocatore non sente l'organizzatore da 6 s: mostra l'avviso
@@ -34,7 +35,7 @@ const WAIT_MS = 8000;       // al ritorno dell'organizzatore aspetto al massimo 
 const FIND_MS = 15000;      // primo ingresso: continuo a cercare la partita per 15 s
 const KEEP_MS = 30 * 60000; // una partita lasciata aperta si può riprendere per 30 minuti
 const KEY = { groups: 'sq_groups', train: 'sq_train', trainUsed: 'sq_train_used', name: 'sq_name', cats: 'sq_cats',
-  level: 'sq_level', pid: 'sq_pid', host: 'sq_host', join: 'sq_join' };
+  level: 'sq_level', pid: 'sq_pid', host: 'sq_host', join: 'sq_join', seen: 'sq_seen', seenN: 'sq_seen_n', seenV: 'sq_seen_v' };
 
 // solo per i test: ?srv=host:porta usa un server di presentazione diverso da quello pubblico
 const SRV = (() => {
@@ -144,23 +145,43 @@ const ALL = DOMANDE.concat(typeof DOMANDE_DIFFICILI !== 'undefined' ? DOMANDE_DI
 function levelOk(i, level) { return level === 'misto' || (i < DOMANDE.length ? 'facile' : 'difficile') === level; }
 function catName(c) { return (CATEGORIE[c] && CATEGORIE[c].nome) || c; }
 function catLabel(c) { return (CATEGORIE[c] ? CATEGORIE[c].icona + ' ' : '') + catName(c); }
+// identificativo stabile di una domanda (non cambia se l'archivio si allunga o si riordina)
+function qid(d) {
+  const s = (d[1] + '|' + d[2]).normalize('NFC').toLowerCase().replace(/\s+/g, ' ').trim();
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return h.toString(36);
+}
+const QID = ALL.map(qid);
 function buildQuestion(i) {
   const d = ALL[i];
   const opts = shuffle([d[2], d[3], d[4], d[5]]);
-  return { id: i, cat: d[0], text: d[1], opts, correct: opts.indexOf(d[2]) };
+  return { id: QID[i], cat: d[0], text: d[1], opts, correct: opts.indexOf(d[2]) };
 }
-// sceglie domande non ancora viste dal gruppo; quando sono finite ricomincia il giro
-function pickQuestions(n, cats, usedArr, level) {
-  const used = new Set(usedArr || []);
+/* Domande già uscite su QUESTO dispositivo (partite di tutti i gruppi e allenamento): per ognuna ricordo "quando"
+   (un contatore che cresce). Si scelgono prima le domande mai viste, poi quelle uscite da più tempo. */
+function seenMap() { return store.get(KEY.seen, {}); }
+function markSeen(id) {
+  const s = seenMap(); const n = store.get(KEY.seenN, 0) + 1;
+  s[id] = n; store.set(KEY.seen, s); store.set(KEY.seenN, n);
+}
+function pickQuestions(n, cats, level) {
+  const seen = seenMap();
   const pool = [];
   ALL.forEach((d, i) => { if (cats.includes(d[0]) && levelOk(i, level)) pool.push(i); });
-  let list = shuffle(pool.filter((i) => !used.has(i))).slice(0, n);
-  const reset = list.length < n;
-  if (reset) {
-    const taken = new Set(list);
-    list = list.concat(shuffle(pool.filter((i) => !taken.has(i))).slice(0, n - list.length));
-  }
-  return { list: list.map(buildQuestion), reset };
+  shuffle(pool).sort((a, b) => (seen[QID[a]] || 0) - (seen[QID[b]] || 0)); // ordinamento stabile: a parità resta il caso
+  return pool.slice(0, n).map(buildQuestion);
+}
+// una volta sola: lo storico delle versioni precedenti (posizioni nell'archivio, per gruppo) diventa lo storico unico
+function migrateSeen() {
+  if (store.get(KEY.seenV, 0) >= 1) return;
+  const old = typeof DOMANDE_STORICO !== 'undefined' ? DOMANDE_STORICO : [];
+  const seen = seenMap(); let n = store.get(KEY.seenN, 0);
+  const add = (list) => (Array.isArray(list) ? list : []).forEach((i) => { const id = Number.isInteger(i) ? old[i] : null; if (id && !seen[id]) seen[id] = ++n; });
+  const g = groups();
+  Object.values(g).sort((a, b) => (a.last || 0) - (b.last || 0)).forEach((x) => add(x && x.used));
+  add(store.get(KEY.trainUsed, []));
+  store.set(KEY.seen, seen); store.set(KEY.seenN, n); store.set(KEY.seenV, 1);
 }
 // 500 punti per la risposta esatta + fino a 500 di bonus velocità
 function points(ms, dur) {
@@ -499,7 +520,7 @@ $('#c-open').addEventListener('click', () => {
   const teams = segValue('c-mode') === 'teams'
     ? Array.from($('#c-teamnames').querySelectorAll('input')).map((inp, i) => ({ name: cleanName(inp.value) || TEAM_NAMES[i], color: TEAM_COLORS[i] }))
     : [];
-  const g = groups(); if (!g[group]) g[group] = { players: {}, matches: [], used: [] }; g[group].last = Date.now(); saveGroups(g);
+  const g = groups(); if (!g[group]) g[group] = { players: {}, matches: [] }; g[group].last = Date.now(); saveGroups(g);
   openRoom({ group, cats, teams, level, n: +segValue('c-n'), time: +segValue('c-time'), tv, showText: !tv || $('#c-textphones').checked, hostName });
 });
 
@@ -508,7 +529,7 @@ function newHost(settings) {
   return {
     settings, code: null, peer: null, peerOpenAt: 0, keepCode: false, players: new Map(), chat: [],
     phase: 'lobby', qs: [], qi: -1, answers: {}, dur: 0, qStart: 0, lastTick: 0, readyLeft: 0,
-    paused: false, hold: null, reset: false, lastReveal: null, lastEnd: null, savedText: '', t: new Timers()
+    paused: false, hold: null, lastReveal: null, lastEnd: null, savedText: '', t: new Timers()
   };
 }
 function openRoom(settings) {
@@ -780,11 +801,10 @@ setupChat('l-chat', (t) => hostChat('host', t));
 /* --- partita --- */
 function startGame() {
   if (!H || H.phase !== 'lobby') return;
-  const g = groups()[H.settings.group] || { used: [] };
-  const pick = pickQuestions(H.settings.n, H.settings.cats, g.used, H.settings.level);
-  if (!pick.list.length) { toast('Nessuna domanda con questi argomenti e questo livello'); return; }
+  const list = pickQuestions(H.settings.n, H.settings.cats, H.settings.level);
+  if (!list.length) { toast('Nessuna domanda con questi argomenti e questo livello'); return; }
   H.t.clear('ready'); H.readyLeft = 0;
-  H.qs = pick.list; H.reset = pick.reset; H.qi = -1;
+  H.qs = list; H.qi = -1;
   H.players.forEach((p) => { p.score = 0; p.correct = 0; p.ready = false; });
   H.paused = false; $('#g-pause').textContent = 'Pausa';
   $('#g-score').textContent = '';
@@ -815,6 +835,7 @@ function nextQuestion() {
 function beginQuestion() {
   if (!H || H.phase !== 'intro' || H.hold) return;
   H.phase = 'question'; H.answers = {}; H.dur = H.settings.time * 1000; H.qStart = Date.now();
+  markSeen(H.qs[H.qi].id);
   H.players.forEach((p) => { if (!p.isHost) sendTo(p, questionMsg(p)); });
   hostQuestionView();
   startQuestionTimer();
@@ -839,8 +860,17 @@ function startQuestionTimer() {
     const now = Date.now(); const gap = now - H.lastTick; H.lastTick = now;
     // la pagina è rimasta ferma senza avvisare (telefono bloccato, browser sospeso): quel tempo non conta
     if (gap > 2500) { H.qStart += gap - 100; H.players.forEach((p) => sendState(p)); }
-    if (elapsed() >= H.dur + GRACE_MS) reveal(); else checkAllAnswered();
+    if (elapsed() >= H.dur + GRACE_MS && !waitingRejoin()) reveal(); else checkAllAnswered();
   });
+}
+// a tempo scaduto aspetto ancora un attimo (al massimo DROP_MS) chi stava giocando ed è caduto da pochi secondi senza
+// risposta: la sua risposta può essere andata persa col collegamento e la rimanda appena rientra. Chi era già muto da
+// prima (telefono bloccato) non lo aspetto.
+function waitingRejoin() {
+  if (elapsed() >= H.dur + GRACE_MS + DROP_MS) return false;
+  const now = Date.now();
+  return Array.from(H.players.values()).some((p) => !p.isHost && !p.left && !p.connected && p.lostAt && now - p.lostAt < DROP_MS &&
+    p.lostAt - (p.lastSeen || 0) < DROP_MS && !H.answers[p.id]);
 }
 /* ms: tempo misurato dal telefono di chi risponde, senza le pause e senza i ritardi di rete (giusto anche se la rete
    o l'organizzatore hanno avuto un intoppo). Ogni risposta riceve una conferma, anche se doppia o fuori tempo. */
@@ -933,9 +963,7 @@ function endGame() {
 }
 function saveMatch(rank, teams) {
   const all = groups(); const name = H.settings.group;
-  const g = all[name] || (all[name] = { players: {}, matches: [], used: [] });
-  const ids = H.qs.map((q) => q.id);
-  g.used = H.reset ? ids : (g.used || []).concat(ids);
+  const g = all[name] || (all[name] = { players: {}, matches: [] });
   let winners;
   if (teams) {
     const best = teams[0].avg;
@@ -1051,7 +1079,7 @@ window.addEventListener('pageshow', (e) => { if (H && e.persisted) hostBack(); }
 /* --- copia della partita sul dispositivo dell'organizzatore --- */
 function snapshot() {
   return { v: 1, at: Date.now(), code: H.code, settings: H.settings, phase: H.phase, qs: H.qs, qi: H.qi, answers: H.answers, dur: H.dur,
-    elapsed: H.phase === 'question' ? Math.max(0, elapsed()) : 0, paused: H.paused, reset: H.reset,
+    elapsed: H.phase === 'question' ? Math.max(0, elapsed()) : 0, paused: H.paused,
     lastReveal: H.lastReveal, lastEnd: H.lastEnd, savedText: H.savedText, chat: H.chat,
     players: Array.from(H.players.values()).map((p) => ({ id: p.id, name: p.name, isHost: p.isHost, score: p.score, correct: p.correct, team: p.team,
       ready: p.ready, on: !p.isHost && (H.hold ? H.hold.wait.includes(p.id) : isLive(p)) })) };
@@ -1070,7 +1098,7 @@ function restoreHost(s) {
   if (typeof Peer === 'undefined' || !validSnapshot(s)) return false;
   if (P) leaveGame(true);
   H = newHost(s.settings);
-  Object.assign(H, { phase: s.phase, qs: s.qs || [], qi: s.qi, answers: s.answers || {}, dur: +s.dur || 0, paused: !!s.paused, reset: !!s.reset,
+  Object.assign(H, { phase: s.phase, qs: s.qs || [], qi: s.qi, answers: s.answers || {}, dur: +s.dur || 0, paused: !!s.paused,
     keepCode: true, lastReveal: s.lastReveal || null, lastEnd: s.lastEnd || null, savedText: s.savedText || '', chat: Array.isArray(s.chat) ? s.chat : [], code: s.code });
   if (['intro', 'question', 'reveal'].includes(H.phase) && !H.qs[H.qi]) H.phase = 'lobby';
   if (H.phase === 'reveal' && !H.lastReveal) H.phase = 'intro';
@@ -1204,7 +1232,11 @@ function dial(peer) {
     opened = true;
     if (!P || P.conn !== conn) { try { conn.close(); } catch (e) { /* tentativo superato */ } return; }
     P.t.clear('dial');
-    Object.assign(P, { connected: true, connecting: false, ever: true, retries: 0, lastMsg: Date.now() });
+    // rientro dopo un lungo silenzio (telefono congelato, rete assente): finché l'organizzatore non risponde la domanda
+    // sullo schermo può essere già chiusa, quindi l'avviso "mi ricollego" resta finché non arriva lo stato aggiornato
+    const quietFor = P.ever ? Math.min(Date.now() - P.lastMsg, QUIET_MS + 1) : 0;
+    Object.assign(P, { connected: true, connecting: false, ever: true, retries: 0, lastMsg: Date.now() - quietFor });
+    updatePlayerHold();
     conn.send({ t: 'join', id: P.id, name: P.name, team: P.team });
   });
   conn.on('data', (m) => { if (P && P.conn === conn) { try { onPlayerMsg(m); } catch (e) { console.warn(e); } } });
@@ -1287,7 +1319,15 @@ function sendAnswer() {
   if (!P || !P.mine || P.mine.acked || !connOpen()) return;
   if (P.ph !== 'question' || P.n !== P.mine.n) return;
   P.mine.sent = Date.now();
+  if (!P.t.has('ackwait')) P.t.once('ackwait', ACK_WAIT_MS, ackCheck);
   try { P.conn.send({ t: 'answer', n: P.mine.n, c: P.mine.c, ms: P.mine.ms }); } catch (e) { /* riprovo al prossimo giro */ }
+}
+// risposta non confermata e canale ormai chiuso (rete cambiata, organizzatore caduto di colpo): mi ricollego subito,
+// così la risposta arriva prima che la domanda si chiuda. Un canale ancora aperto ma lento non lo tocco: la rete mobile
+// può avere ritardi di qualche secondo e abbatterlo farebbe perdere proprio la risposta in viaggio.
+function ackCheck() {
+  if (!P || P.left || !P.mine || P.mine.acked || P.hostHold || P.ph !== 'question' || P.n !== P.mine.n) return;
+  if (!connOpen() && !P.t.has('retry') && !P.connecting) forceReconnect();
 }
 
 /* --- avviso "in pausa" del giocatore ---
@@ -1485,11 +1525,9 @@ $('#t-go').addEventListener('click', () => {
   if (!cats.length) { toast('Scegli almeno un argomento'); return; }
   const level = segValue('t-level');
   store.set(KEY.name, name); store.set(KEY.cats, cats); store.set(KEY.level, level);
-  const used = store.get(KEY.trainUsed, []);
-  const pick = pickQuestions(+segValue('t-n'), cats, used, level);
-  if (!pick.list.length) { toast('Nessuna domanda con questi argomenti e questo livello'); return; }
-  store.set(KEY.trainUsed, pick.reset ? pick.list.map((q) => q.id) : used.concat(pick.list.map((q) => q.id)));
-  T = { name, qs: pick.list, qi: -1, score: 0, correct: 0, time: +segValue('t-time') * 1000, phase: 'intro', start: 0, t: new Timers() };
+  const list = pickQuestions(+segValue('t-n'), cats, level);
+  if (!list.length) { toast('Nessuna domanda con questi argomenti e questo livello'); return; }
+  T = { name, qs: list, qi: -1, score: 0, correct: 0, time: +segValue('t-time') * 1000, phase: 'intro', start: 0, t: new Timers() };
   document.body.classList.remove('tv');
   $('#g-score').textContent = '';
   keepAwake();
@@ -1508,6 +1546,7 @@ function trainBegin(q) {
   if (!T || T.phase !== 'intro') return;
   T.phase = 'q';
   T.start = performance.now();
+  markSeen(q.id);
   renderQuestion({ n: T.qi, total: T.qs.length, cat: catName(q.cat), text: q.text, opts: q.opts, picked: null }, 'play',
     { left: () => (T ? T.time - (performance.now() - T.start) : 0), dur: T.time }, trainAnswer);
   hostCtl.classList.add('hidden');
@@ -1585,7 +1624,7 @@ function renderTrainTable() {
   box.appendChild(table(['Nome', 'Record', 'Allenamenti', '% esatte'], recs.map((r) => [r.name, fmt(r.best), String(r.games), pct(r.correct, r.questions)])));
 }
 $('#r-export').addEventListener('click', () => {
-  const data = { app: 'sfidaquiz', v: 1, groups: groups(), train: store.get(KEY.train, {}) };
+  const data = { app: 'sfidaquiz', v: 2, groups: groups(), train: store.get(KEY.train, {}), seen: seenMap() };
   const a = el('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }));
   a.download = 'quiz-by-ebriel-classifiche.json';
   document.body.appendChild(a); a.click(); a.remove();
@@ -1602,11 +1641,17 @@ $('#r-file').addEventListener('change', async (e) => {
     Object.keys(data.groups).forEach((k) => {
       const g = data.groups[k]; const name = cleanGroup(k);
       if (name && g && typeof g.players === 'object' && Array.isArray(g.matches)) {
-        mine[name] = { players: g.players, matches: g.matches.slice(0, 30), used: Array.isArray(g.used) ? g.used.filter(Number.isInteger) : [], last: +g.last || Date.now() };
+        mine[name] = { players: g.players, matches: g.matches.slice(0, 30), last: +g.last || Date.now() };
       }
     });
     saveGroups(mine);
     if (data.train && typeof data.train === 'object') store.set(KEY.train, Object.assign(store.get(KEY.train, {}), data.train));
+    // domande già uscite sull'altro dispositivo: le segno come viste anche qui (da riproporre per ultime)
+    if (data.seen && typeof data.seen === 'object') {
+      const seen = seenMap(); let n = store.get(KEY.seenN, 0);
+      Object.keys(data.seen).sort((a, b) => (+data.seen[a] || 0) - (+data.seen[b] || 0)).forEach((id) => { if (!seen[id] && QID.includes(id)) seen[id] = ++n; });
+      store.set(KEY.seen, seen); store.set(KEY.seenN, n);
+    }
     toast('Classifiche caricate');
     renderRanks();
   } catch (err) { toast('File non valido'); }
@@ -1619,7 +1664,8 @@ $('#r-delete').addEventListener('click', () => {
 
 /* ================================================================ 12. avvio */
 (function init() {
-  $('#qcount').textContent = ALL.length + ' domande in ' + Object.keys(CATEGORIE).length + ' categorie';
+  migrateSeen();
+  $('#qcount').textContent = fmt(ALL.length) + ' domande in ' + Object.keys(CATEGORIE).length + ' categorie';
   const code = new URLSearchParams(location.search).get('p');
   const mark = tabMark.get();
   const hs = store.get(KEY.host, null);
