@@ -59,7 +59,6 @@ input:focus, select:focus { outline: none; border-color: var(--gold); }
 .status { text-align: center; color: var(--muted); min-height: 1.3em; }
 .teamname { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
 .teamname .dot { width: 18px; height: 18px; border-radius: 50%; flex: none; }
-.toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #000d; padding: 12px 18px; border-radius: 12px; font-weight: 600; z-index: 30; max-width: 90vw; text-align: center; }
 
 /* ============================================================ home */
 #s-home { justify-content: center; align-items: center; gap: 36px; text-align: center; }
@@ -227,6 +226,27 @@ input:focus, select:focus { outline: none; border-color: var(--gold); }
 .match b { color: var(--gold); }
 .empty { color: var(--muted); padding: 10px 0; }
 
+/* ============================================================ avvisi: partita in pausa, partita da riprendere, messaggi */
+/* pausa (organizzatore uscito dalla pagina): a tutto schermo in partita, striscia in alto altrove */
+.hold { position: fixed; inset: 0; z-index: 25; display: grid; place-items: center; padding: 20px; background: #0b1530eb; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); animation: fadein .25s ease both; }
+.holdbox { width: min(440px, 100%); display: grid; gap: 14px; justify-items: center; text-align: center; background: var(--bg2); border: 2px solid var(--line); border-radius: 22px; padding: 26px 22px; box-shadow: 0 20px 60px #0008; }
+.holdbox h3 { margin: 0 0 6px; font-size: 24px; }
+.holdbox p { margin: 0; color: var(--muted); line-height: 1.4; }
+.holdico { display: flex; gap: 10px; }
+.holdico i { width: 14px; height: 46px; border-radius: 5px; background: var(--gold); animation: breathe 1.6s ease-in-out infinite; }
+.holdico i + i { animation-delay: .2s; }
+.hold.banner { inset: auto; top: max(10px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); width: min(560px, calc(100vw - 20px)); padding: 0; background: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.hold.banner .holdbox { grid-template-columns: auto 1fr; justify-items: start; align-items: center; text-align: left; gap: 12px; padding: 12px 16px; border-color: var(--gold); border-radius: 16px; }
+.hold.banner .holdbox h3 { font-size: 16px; margin: 0 0 2px; }
+.hold.banner .holdbox p { font-size: 14px; }
+.hold.banner .holdico { gap: 5px; }
+.hold.banner .holdico i { width: 7px; height: 26px; border-radius: 3px; }
+.hold.banner .row { display: none; }
+.resume { width: min(420px, 100%); background: var(--card); border: 2px solid var(--gold); border-radius: var(--r); padding: 14px; text-align: center; animation: rise .4s ease both; }
+.resume p { margin: 0 0 10px; font-weight: 600; }
+.resume b { color: var(--gold); letter-spacing: 2px; }
+.toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #000d; padding: 12px 18px; border-radius: 12px; font-weight: 600; z-index: 30; max-width: 90vw; text-align: center; }
+
 /* ============================================================ TV: tutto più grande */
 body.tv .question { font-size: clamp(30px, 4.2vw, 64px); }
 body.tv .opt { font-size: clamp(22px, 2.6vw, 40px); min-height: 110px; }
@@ -246,6 +266,9 @@ body.tv #g-hostctl .small { font-size: 24px; padding: 16px 30px; }
 body.tv .msg { font-size: 22px; }
 body.tv .chatlog { max-height: 340px; }
 body.tv .toast { font-size: 24px; padding: 16px 26px; }
+body.tv .holdbox { width: min(760px, 100%); padding: 44px 40px; }
+body.tv .holdbox h3 { font-size: 44px; }
+body.tv .holdbox p { font-size: 26px; }
 /* sala d'attesa e classifica finale leggibili dal divano */
 body.tv .bar h2 { font-size: 32px; }
 body.tv .back { width: 56px; height: 56px; font-size: 34px; }
@@ -270,6 +293,7 @@ body.tv .pod .blk { font-size: 54px; }
 body.tv .pod.p1 .blk { height: 200px; } body.tv .pod.p2 .blk { height: 150px; } body.tv .pod.p3 .blk { height: 110px; }
 
 /* ============================================================ animazioni */
+@keyframes breathe { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
 @keyframes pop { from { opacity: 0; transform: scale(.8); } to { opacity: 1; transform: none; } }
 @keyframes rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
 @keyframes spinin { from { transform: rotate(-200deg) scale(.4); } to { transform: rotate(-8deg) scale(1); } }

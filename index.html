@@ -29,6 +29,10 @@
       <button class="big" data-go="train">Allenamento</button>
       <button class="big ghost" data-go="ranks">Classifiche</button>
     </div>
+    <div id="h-resume" class="resume hidden">
+      <p>Hai lasciato aperta la partita <b id="h-rcode"></b></p>
+      <div class="row center"><button class="small" id="h-rgo">Riprendila</button><button class="small ghost" id="h-rno">Chiudila</button></div>
+    </div>
     <p class="foot" id="qcount"></p>
   </section>
 
@@ -171,7 +175,7 @@
       <span id="g-cat" class="cat"></span>
       <span id="g-score" class="myscore"></span>
     </div>
-    <div class="timer"><div id="g-bar"></div><span id="g-secs"></span></div>
+    <div class="timer" id="g-timer"><div id="g-bar"></div><span id="g-secs"></span></div>
     <div class="qwrap">
       <p id="g-q" class="question"></p>
       <p id="g-tvnote" class="tvnote hidden">Guarda la domanda sulla TV</p>
@@ -186,11 +190,11 @@
       </div>
     </div>
     <div id="g-reveal" class="reveal hidden"></div>
-    <div id="intro" class="intro hidden" aria-live="polite">
+    <div id="g-intro" class="intro hidden" aria-live="polite">
       <p class="in-label">Domanda</p>
-      <p class="in-n" id="in-n"></p>
-      <p class="in-cat" id="in-cat"></p>
-      <div class="in-bar"><div id="in-bar"></div></div>
+      <p class="in-n" id="g-in-n"></p>
+      <p class="in-cat" id="g-in-cat"></p>
+      <div class="in-bar"><div id="g-in-bar"></div></div>
     </div>
   </section>
 
@@ -261,6 +265,13 @@
     </div>
   </section>
 
+  <div id="hold" class="hold hidden" role="status" aria-live="polite">
+    <div class="holdbox">
+      <div class="holdico" aria-hidden="true"><i></i><i></i></div>
+      <div><h3 id="hold-t"></h3><p id="hold-p"></p></div>
+      <div class="row center"><button class="small" id="hold-go">Riprendi ora</button><button class="small ghost" id="hold-exit">Esci dalla partita</button></div>
+    </div>
+  </div>
   <div id="toast" class="toast hidden" role="status"></div>
 </div>
 

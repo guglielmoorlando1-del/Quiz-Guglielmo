@@ -1,20 +1,40 @@
 'use strict';
 /* Quiz by Ebriel
-   Il dispositivo che crea la partita fa da "centrale": tiene domande, tempi e punteggi.
-   Gli altri si collegano direttamente a lui (WebRTC tramite PeerJS) con un codice di 4 lettere.
-   Il servizio pubblico di PeerJS serve solo a "presentare" i telefoni all'inizio. */
+   Chi crea la partita fa da "centrale": tiene domande, tempi e punteggi. Gli altri telefoni si collegano
+   direttamente a lui (WebRTC tramite PeerJS) con un codice di 4 caratteri; il servizio pubblico di PeerJS
+   serve solo a "presentare" i telefoni.
+   Se chi organizza esce dalla pagina (cambia app, blocca il telefono, ricarica, chiude la scheda) la sala
+   NON si chiude: la partita va in pausa per tutti e riprende al suo ritorno, con gli stessi punteggi.
 
-/* ================================================================ configurazione */
+   Indice: 1 configurazione · 2 utilità · 3 domande e punti · 4 moduli · 5 gruppi · 6 chat · 7 vista di gioco
+           8 ORGANIZZATORE · 9 GIOCATORE · 10 allenamento · 11 classifiche · 12 avvio
+
+   Messaggi organizzatore → giocatore: welcome, who, full, lobby, countdown, chat, start, intro, q, ack,
+     reveal, end, tolobby, hb, hold, resume, closed
+   Messaggi giocatore → organizzatore: join, pong, sync, answer, chat, team, ready, leave */
+
+/* ================================================================ 1. configurazione */
 const PREFIX = 'sfidaquiz-v1-';
-const TEAM_COLORS = ['#e8484d', '#2f7be5', '#f29b1f', '#2db36b'];
-const TEAM_DEFAULT = ['Rossi', 'Blu', 'Arancioni', 'Verdi'];
 const LETTERS = ['A', 'B', 'C', 'D'];
-const REVEAL_MS = 7000;   // risultati di una domanda prima di passare da soli alla successiva
-const INTRO_MS = 2000;    // pausa "Domanda N" tra una domanda e l'altra
-const HB_MS = 2000;       // battito: chi ha creato la partita conferma lo stato a tutti
-const ABSENT_MS = 12000;  // un giocatore muto da 12 s non viene più aspettato
-const STALE_MS = 30000;   // canale aperto ma muto da 30 s: lo considero morto
+const TEAM_COLORS = ['#e8484d', '#2f7be5', '#f29b1f', '#2db36b'];
+const TEAM_NAMES = ['Rossi', 'Blu', 'Arancioni', 'Verdi'];
 const MAX_PLAYERS = 30;
+const READY_S = 5;          // conto alla rovescia quando tutti sono pronti
+const INTRO_MS = 2000;      // schermata "Domanda N" tra una domanda e l'altra
+const REVEAL_MS = 7000;     // risultati di una domanda prima di passare da soli alla successiva
+const GRACE_MS = 900;       // tolleranza di rete dopo lo scadere del tempo
+const ALL_IN_MS = 500;      // tutti hanno risposto: risultati dopo mezzo secondo
+const HB_MS = 2000;         // battito dell'organizzatore verso tutti
+const RESEND_MS = 1500;     // risposta non confermata: la rimando
+const ABSENT_MS = 12000;    // giocatore muto da 12 s: non lo aspetto più (torna appena si rifà vivo)
+const DROP_MS = 6000;       // collegamento caduto durante una domanda: lo aspetto ancora 6 s prima di chiuderla
+const QUIET_MS = 6000;      // il giocatore non sente l'organizzatore da 6 s: mostra l'avviso
+const STALE_MS = 30000;     // canale aperto ma muto da 30 s: lo considero morto e mi ricollego
+const WAIT_MS = 8000;       // al ritorno dell'organizzatore aspetto al massimo 8 s chi si sta ricollegando
+const FIND_MS = 15000;      // primo ingresso: continuo a cercare la partita per 15 s
+const KEEP_MS = 30 * 60000; // una partita lasciata aperta si può riprendere per 30 minuti
+const KEY = { groups: 'sq_groups', train: 'sq_train', trainUsed: 'sq_train_used', name: 'sq_name', cats: 'sq_cats',
+  level: 'sq_level', pid: 'sq_pid', host: 'sq_host', join: 'sq_join' };
 
 // solo per i test: ?srv=host:porta usa un server di presentazione diverso da quello pubblico
 const SRV = (() => {
@@ -24,21 +44,42 @@ const SRV = (() => {
   return { host, port: +port || 9000, path: '/', secure: false };
 })();
 function peerOpts() { return Object.assign({ debug: 1 }, SRV || {}); }
-// ricollega al servizio di presentazione solo se serve davvero (altrimenti PeerJS dà errore)
+// ricollega al servizio di presentazione solo se serve davvero (altrimenti PeerJS segnala un errore)
 function retrySignal(peer) {
   if (!peer || peer.destroyed || !peer.disconnected) return;
   if (peer.lastRetry && Date.now() - peer.lastRetry < 4000) return;
   peer.lastRetry = Date.now();
-  try { peer.reconnect(); } catch (e) { /* riproverò */ }
+  try { peer.reconnect(); } catch (e) { /* riproverò al prossimo giro */ }
 }
 
-/* ================================================================ utilità */
+/* ================================================================ 2. utilità */
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
-  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* memoria piena o navigazione privata */ } }
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* memoria piena o navigazione privata */ } },
+  del(k) { try { localStorage.removeItem(k); } catch (e) { /* ignorato */ } }
 };
+// segno legato alla scheda (sopravvive al ricaricamento, non alla chiusura): "host:CODICE" o "player:CODICE"
+const tabMark = {
+  get() { try { return sessionStorage.getItem('sq_tab') || ''; } catch (e) { return ''; } },
+  set(v) { try { sessionStorage.setItem('sq_tab', v); } catch (e) { /* ignorato */ } },
+  del() { try { sessionStorage.removeItem('sq_tab'); sessionStorage.removeItem('sq_mine'); } catch (e) { /* ignorato */ } }
+};
+// ultima risposta data da questa scheda: se la pagina si ricarica subito dopo il tocco, non va persa
+const tabAnswer = {
+  get() { try { return JSON.parse(sessionStorage.getItem('sq_mine') || 'null'); } catch (e) { return null; } },
+  set(v) { try { if (v) sessionStorage.setItem('sq_mine', JSON.stringify(v)); else sessionStorage.removeItem('sq_mine'); } catch (e) { /* ignorato */ } }
+};
+// timer con un nome: rimpiazzarne uno o spegnerli tutti è sicuro (niente timer doppi o dimenticati)
+class Timers {
+  constructor() { this.m = new Map(); }
+  once(k, ms, fn) { this.clear(k); this.m.set(k, setTimeout(() => { this.m.delete(k); fn(); }, ms)); }
+  every(k, ms, fn) { this.clear(k); this.m.set(k, setInterval(fn, ms)); }
+  has(k) { return this.m.has(k); }
+  clear(...ks) { ks.forEach((k) => { if (this.m.has(k)) { clearTimeout(this.m.get(k)); clearInterval(this.m.get(k)); this.m.delete(k); } }); }
+  clearAll() { this.clear(...this.m.keys()); }
+}
 function el(tag, cls, text) {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
@@ -49,23 +90,27 @@ function shuffle(a) {
   for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
   return a;
 }
-function cleanName(s) { return String(s || '').replace(/\s+/g, ' ').trim().slice(0, 16); }
-function cleanGroup(s) { return String(s || '').replace(/\s+/g, ' ').trim().slice(0, 24); }
-function cleanChat(s) { return String(s || '').replace(/\s+/g, ' ').trim().slice(0, 200); }
+function clean(s, max) { return String(s || '').replace(/\s+/g, ' ').trim().slice(0, max); }
+function cleanName(s) { return clean(s, 16); }
+function cleanGroup(s) { return clean(s, 24); }
+function cleanChat(s) { return clean(s, 200); }
 function randId() { return Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4); }
 function fmt(n) { return Math.round(n).toLocaleString('it-IT'); }
-let toastT = null;
+function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
+function baseUrl() { return location.origin + location.pathname.replace(/index\.html$/, ''); }
+function validCode(c) { return typeof c === 'string' && /^[A-Z0-9]{4}$/.test(c); }
+
+const ui = new Timers(); // timer dell'interfaccia (avvisi, schermate di passaggio)
 function toast(msg, ms) {
   const t = $('#toast');
   t.textContent = msg; t.classList.remove('hidden');
-  clearTimeout(toastT); toastT = setTimeout(() => t.classList.add('hidden'), ms || 2600);
+  ui.once('toast', ms || 2600, () => t.classList.add('hidden'));
 }
 function show(name) {
   $$('.screen').forEach((s) => s.classList.toggle('on', s.id === 's-' + name));
   window.scrollTo(0, 0);
 }
 function onScreen(name) { return $('#s-' + name).classList.contains('on'); }
-function baseUrl() { return location.origin + location.pathname.replace(/index\.html$/, ''); }
 
 let audioCtx = null;
 function beep(kind) {
@@ -86,15 +131,14 @@ function beep(kind) {
 let wakeLock = null;
 async function keepAwake() {
   try {
-    if ('wakeLock' in navigator && !wakeLock) {
+    if ('wakeLock' in navigator && !wakeLock && document.visibilityState === 'visible') {
       wakeLock = await navigator.wakeLock.request('screen');
       wakeLock.addEventListener('release', () => { wakeLock = null; });
     }
   } catch (e) { /* non supportato */ }
 }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && (H || P || T)) keepAwake(); });
 
-/* ================================================================ domande */
+/* ================================================================ 3. domande e punti */
 // archivio completo: prima le facili (domande.js), poi le difficili (domande_difficili.js)
 const ALL = DOMANDE.concat(typeof DOMANDE_DIFFICILI !== 'undefined' ? DOMANDE_DIFFICILI : []);
 function levelOk(i, level) { return level === 'misto' || (i < DOMANDE.length ? 'facile' : 'difficile') === level; }
@@ -124,7 +168,7 @@ function points(ms, dur) {
   return Math.round((500 + 500 * f) / 10) * 10;
 }
 
-/* ================================================================ controlli dei moduli */
+/* ================================================================ 4. moduli */
 function segValue(id) { const b = $('#' + id + ' button.on'); return b ? b.dataset.v : null; }
 function setSeg(id, v) { $$('#' + id + ' button').forEach((b) => b.classList.toggle('on', b.dataset.v === v)); }
 $$('.seg').forEach((seg) => seg.addEventListener('click', (e) => {
@@ -134,7 +178,7 @@ $$('.seg').forEach((seg) => seg.addEventListener('click', (e) => {
 }));
 function selectedCats(box) { return Array.from(box.querySelectorAll('button.on')).map((b) => b.dataset.v); }
 function renderCats(box, level) {
-  const saved = box.children.length ? selectedCats(box) : store.get('sq_cats', null);
+  const saved = box.children.length ? selectedCats(box) : store.get(KEY.cats, null);
   box.textContent = '';
   Object.keys(CATEGORIE).forEach((c) => {
     let n = 0; ALL.forEach((d, i) => { if (d[0] === c && levelOk(i, level)) n++; });
@@ -146,16 +190,17 @@ function renderCats(box, level) {
 }
 $$('[data-go]').forEach((b) => b.addEventListener('click', () => go(b.dataset.go)));
 function go(name) {
+  if (P && !P.ever) leaveGame(true); // si torna indietro mentre si cercava la partita: annullo
   if (name === 'create') prepareCreate();
   if (name === 'train') prepareTrain();
   if (name === 'ranks') renderRanks();
-  if (name === 'join') { $('#j-name').value = store.get('sq_name', ''); $('#j-status').textContent = ''; $('#j-go').disabled = false; }
+  if (name === 'join') prepareJoin();
   show(name);
 }
 
-/* ================================================================ gruppi (classifiche su questo dispositivo) */
-function groups() { return store.get('sq_groups', {}); }
-function saveGroups(g) { store.set('sq_groups', g); }
+/* ================================================================ 5. gruppi (classifiche su questo dispositivo) */
+function groups() { return store.get(KEY.groups, {}); }
+function saveGroups(g) { store.set(KEY.groups, g); }
 function fillGroupSelect(sel, withNew) {
   const g = groups(); const names = Object.keys(g).sort((a, b) => (g[b].last || 0) - (g[a].last || 0));
   sel.textContent = '';
@@ -165,7 +210,7 @@ function fillGroupSelect(sel, withNew) {
   return names;
 }
 
-/* ================================================================ chat della sala d'attesa (testo ed emoji) */
+/* ================================================================ 6. chat della sala d'attesa (testo ed emoji) */
 const EMOJI_ONLY = /^(\p{Extended_Pictographic}|️|‍|\s){1,8}$/u;
 function sanitizeMsg(m) {
   if (!m || typeof m !== 'object') return null;
@@ -197,30 +242,33 @@ function setupChat(rootId, send) {
   form.addEventListener('submit', (e) => {
     e.preventDefault();
     const t = cleanChat(inp.value);
-    if (t) { send(t); inp.value = ''; }
+    if (t && send(t) !== false) inp.value = '';
   });
   root.querySelectorAll('.quick button').forEach((b) => b.addEventListener('click', () => send(b.textContent)));
 }
 
-/* ================================================================ vista di gioco (comune a host, giocatore e allenamento) */
+/* ================================================================ 7. vista di gioco (comune a organizzatore, giocatore e allenamento) */
 const hostCtl = $('#g-hostctl'); // pulsanti Avanti/Pausa: vengono spostati dentro il riquadro dei risultati
-let introT = null;
-let countdown = null;
+let cdFrame = 0;     // animazione del tempo
+let optLocked = false;
 function showIntro(n, total, cat) {
   stopCountdown();
   $('#g-reveal').classList.add('hidden');
-  const nEl = $('#in-n'); nEl.textContent = String(n + 1);
+  const nEl = $('#g-in-n'); nEl.textContent = String(n + 1);
   nEl.appendChild(el('small', null, ' / ' + total));
-  $('#in-cat').textContent = cat || '';
-  ['#in-bar', '#in-n', '#in-cat'].forEach((x) => { const e = $(x); e.style.animation = 'none'; void e.offsetWidth; e.style.animation = ''; });
-  $('#in-bar').style.animationDuration = INTRO_MS + 'ms';
-  $('#intro').classList.remove('hidden');
-  clearTimeout(introT); introT = setTimeout(hideIntro, INTRO_MS + 1500); // rete: sicurezza se la domanda tarda
+  $('#g-in-cat').textContent = cat || '';
+  ['#g-in-bar', '#g-in-n', '#g-in-cat'].forEach((x) => { const e = $(x); e.style.animation = 'none'; void e.offsetWidth; e.style.animation = ''; });
+  $('#g-in-bar').style.animationDuration = INTRO_MS + 'ms';
+  $('#g-intro').classList.remove('hidden');
+  ui.once('intro', INTRO_MS + 1500, hideIntro); // sicurezza se la domanda tarda ad arrivare
   show('game');
 }
-function hideIntro() { clearTimeout(introT); $('#intro').classList.add('hidden'); }
-// mode: 'tv' (solo schermo grande), 'play' (testo + pulsanti), 'pad' (solo pulsanti A-D)
-function renderQuestion(q, mode, onPick) {
+function hideIntro() { ui.clear('intro'); $('#g-intro').classList.add('hidden'); }
+function introShown() { return !$('#g-intro').classList.contains('hidden'); }
+function questionShown() { return onScreen('game') && !introShown() && $('#g-reveal').classList.contains('hidden') && $('#g-opts').children.length === 4; }
+/* q: { n, total, cat, text, opts, picked }; mode: 'tv' (solo schermo grande), 'play' (testo + pulsanti), 'pad' (solo pulsanti A-D)
+   timing: { left: () => ms rimasti, dur } */
+function renderQuestion(q, mode, timing, onPick) {
   hideIntro();
   $('#g-reveal').classList.add('hidden');
   const fb = $('#g-feedback'); fb.textContent = ''; fb.className = 'feedback';
@@ -232,43 +280,69 @@ function renderQuestion(q, mode, onPick) {
   $('#g-tvnote').classList.toggle('hidden', !pad);
   const box = $('#g-opts'); box.textContent = ''; box.classList.toggle('pad', pad);
   ['#g-q', '#g-opts'].forEach((s) => { const e = $(s); e.classList.remove('enter'); void e.offsetWidth; e.classList.add('enter'); });
-  let locked = !!q.already;
+  optLocked = false;
   for (let i = 0; i < 4; i++) {
     const b = el('button', 'opt k' + i);
     b.type = 'button';
     b.append(el('span', 'k', LETTERS[i]), el('span', 't', q.opts ? q.opts[i] : ''));
     if (mode === 'tv') b.disabled = true;
-    else b.addEventListener('click', () => {
-      if (locked) return;
-      locked = true;
-      $$('#g-opts .opt').forEach((o, j) => { o.classList.toggle('picked', j === i); o.classList.toggle('dim', j !== i); });
-      fb.textContent = 'Risposta data!';
-      onPick(i);
-    });
+    else b.addEventListener('click', () => { if (!optLocked && onPick(i) !== false) markPicked(i); }); // onPick → false: tocco rifiutato
     box.appendChild(b);
   }
-  if (q.already) fb.textContent = 'Risposta data!';
+  if (Number.isInteger(q.picked)) markPicked(q.picked);
   $('#g-answered').classList.toggle('hidden', !H);
-  startCountdown(q.left, q.dur);
+  startCountdown(timing.left, timing.dur, () => lockOptions('Tempo scaduto'));
 }
-function startCountdown(left, dur) {
-  cancelAnimationFrame(countdown);
-  const timer = $('.timer'); const bar = $('#g-bar'); const secs = $('#g-secs');
+function markPicked(i) {
+  optLocked = true;
+  $$('#g-opts .opt').forEach((o, j) => { o.classList.toggle('picked', j === i); o.classList.toggle('dim', j !== i); });
+  $('#g-feedback').textContent = 'Risposta data!';
+}
+// la domanda riparte (pausa finita, partita ripristinata): se non avevo ancora risposto i pulsanti tornano attivi
+function unlockOptions() {
+  if (!questionShown() || $('#g-opts .picked')) return;
+  optLocked = false;
+  $$('#g-opts .opt').forEach((o) => o.classList.remove('dim'));
+  $('#g-feedback').textContent = '';
+}
+function lockOptions(text) {
+  if (optLocked || !questionShown()) return;
+  optLocked = true;
+  $$('#g-opts .opt').forEach((o) => o.classList.add('dim'));
+  if (!$('#g-opts .opt[disabled]')) $('#g-feedback').textContent = text;
+}
+// left(): millisecondi rimasti, calcolati a ogni fotogramma (in pausa restano fermi)
+function startCountdown(left, dur, onZero) {
+  cancelAnimationFrame(cdFrame);
+  const timer = $('#g-timer'); const bar = $('#g-bar'); const secs = $('#g-secs');
   timer.classList.remove('warn');
   if (!dur) { timer.classList.add('hidden'); return; }
   timer.classList.remove('hidden');
-  const end = performance.now() + left;
-  let lastS = -1;
+  let lastS = -1; let fired = false;
   const step = () => {
-    const rem = Math.max(0, end - performance.now());
+    const rem = Math.max(0, Math.min(dur, left()));
     bar.style.transform = 'scaleX(' + (rem / dur) + ')';
     const s = Math.ceil(rem / 1000);
     if (s !== lastS) { secs.textContent = s; lastS = s; timer.classList.toggle('warn', s <= 5 && rem > 0); }
-    if (rem > 0) countdown = requestAnimationFrame(step);
+    if (rem <= 0) { if (!fired && onZero) { fired = true; onZero(); } return; }
+    cdFrame = requestAnimationFrame(step);
   };
   step();
 }
-function stopCountdown() { cancelAnimationFrame(countdown); $('.timer').classList.remove('warn'); }
+function stopCountdown() { cancelAnimationFrame(cdFrame); $('#g-timer').classList.remove('warn'); }
+// avviso "in pausa": a tutto schermo durante la partita, come striscia in alto altrove
+function setHold(cfg) {
+  const h = $('#hold');
+  if (!cfg) { h.classList.add('hidden'); return; }
+  $('#hold-t').textContent = cfg.t;
+  $('#hold-p').textContent = cfg.p;
+  $('#hold-go').classList.toggle('hidden', !cfg.go);
+  $('#hold-exit').classList.toggle('hidden', !cfg.exit);
+  h.classList.toggle('banner', !!cfg.banner);
+  h.classList.remove('hidden');
+}
+$('#hold-go').addEventListener('click', () => { if (H && H.hold) resumeGame(); });
+$('#hold-exit').addEventListener('click', () => { if (P && confirm('Uscire dalla partita?')) leaveGame(); });
 function showReveal(msg, myId, withControls) {
   stopCountdown();
   const mine = myId ? msg.results[myId] : null;
@@ -319,7 +393,7 @@ function rankRow(r, i, msg, myId) {
   return row;
 }
 function showEnd(msg, myId, savedText, canRematch) {
-  stopCountdown(); hideIntro();
+  stopCountdown(); hideIntro(); setHold(null);
   const r = msg.ranking;
   const pod = $('#e-podium'); pod.textContent = '';
   [1, 0, 2].forEach((i) => {
@@ -356,33 +430,33 @@ function confetti() {
   document.body.appendChild(box);
   setTimeout(() => box.remove(), 5500);
 }
-// ✕ in alto: esce dalla partita o dall'allenamento
-$('#g-quit').addEventListener('click', () => {
-  if (H) { if (confirm('Chiudere la partita per tutti?')) closeRoom(); }
-  else if (P) { if (confirm('Uscire dalla partita?')) leaveGame(); }
-  else if (T) { if (confirm('Interrompere l\'allenamento?')) { clearTimeout(T.timer); T = null; stopCountdown(); hideIntro(); show('home'); } }
-  else show('home');
-});
-$('#e-home').addEventListener('click', () => {
-  if (H) { if (confirm('Chiudere la sala?')) closeRoom(); return; }
-  if (P) leaveGame();
-  T = null; document.body.classList.remove('tv'); show('home');
-});
-
 function setReadyLabel(btn, ready) {
   btn.classList.toggle('on', ready);
   btn.textContent = ready ? 'Pronto ✓' : 'Sono pronto';
   if (ready) btn.appendChild(el('small', null, 'tocca per annullare'));
 }
+// ✕ in alto: esce dalla partita o dall'allenamento
+$('#g-quit').addEventListener('click', () => {
+  if (H) { if (confirm('Chiudere la partita per tutti?')) closeRoom(); }
+  else if (P) { if (confirm('Uscire dalla partita?')) leaveGame(); }
+  else if (T) { if (confirm('Interrompere l\'allenamento?')) stopTraining(); }
+  else show('home');
+});
+$('#e-home').addEventListener('click', () => {
+  if (H) { if (confirm('Chiudere la sala?')) closeRoom(); return; }
+  if (P) leaveGame(true);
+  T = null; document.body.classList.remove('tv'); show('home');
+});
 
-/* ================================================================ HOST: crea partita */
-let H = null; // stato di chi ha creato la partita
+/* ================================================================ 8. ORGANIZZATORE */
+let H = null;
 
+/* --- modulo "Nuova partita" --- */
 function prepareCreate() {
   fillGroupSelect($('#c-group'), true);
   $('#c-newgroup').classList.toggle('hidden', $('#c-group').value !== '__new');
-  $('#c-hostname').value = store.get('sq_name', '');
-  setSeg('c-level', store.get('sq_level', 'difficile'));
+  $('#c-hostname').value = store.get(KEY.name, '');
+  setSeg('c-level', store.get(KEY.level, 'difficile'));
   renderCats($('#c-cats'), segValue('c-level'));
   renderTeamNames();
   updateScreenHint();
@@ -398,7 +472,7 @@ function renderTeamNames() {
   box.textContent = '';
   for (let i = 0; i < n; i++) {
     const r = el('div', 'teamname'); const dot = el('span', 'dot'); dot.style.background = TEAM_COLORS[i];
-    const inp = el('input'); inp.maxLength = 16; inp.value = old[i] || TEAM_DEFAULT[i]; inp.setAttribute('aria-label', 'Nome squadra ' + (i + 1));
+    const inp = el('input'); inp.maxLength = 16; inp.value = old[i] || TEAM_NAMES[i]; inp.setAttribute('aria-label', 'Nome squadra ' + (i + 1));
     r.append(dot, inp); box.appendChild(r);
   }
 }
@@ -420,39 +494,52 @@ $('#c-open').addEventListener('click', () => {
   const hostName = cleanName($('#c-hostname').value);
   if (!tv && !hostName) { toast('Scrivi il tuo nome'); return; }
   const level = segValue('c-level');
-  store.set('sq_cats', cats); store.set('sq_level', level);
-  if (hostName) store.set('sq_name', hostName);
+  store.set(KEY.cats, cats); store.set(KEY.level, level);
+  if (hostName) store.set(KEY.name, hostName);
   const teams = segValue('c-mode') === 'teams'
-    ? Array.from($('#c-teamnames').querySelectorAll('input')).map((inp, i) => ({ name: cleanName(inp.value) || TEAM_DEFAULT[i], color: TEAM_COLORS[i] }))
+    ? Array.from($('#c-teamnames').querySelectorAll('input')).map((inp, i) => ({ name: cleanName(inp.value) || TEAM_NAMES[i], color: TEAM_COLORS[i] }))
     : [];
   const g = groups(); if (!g[group]) g[group] = { players: {}, matches: [], used: [] }; g[group].last = Date.now(); saveGroups(g);
   openRoom({ group, cats, teams, level, n: +segValue('c-n'), time: +segValue('c-time'), tv, showText: !tv || $('#c-textphones').checked, hostName });
 });
 
+/* --- sala --- */
+function newHost(settings) {
+  return {
+    settings, code: null, peer: null, peerOpenAt: 0, keepCode: false, players: new Map(), chat: [],
+    phase: 'lobby', qs: [], qi: -1, answers: {}, dur: 0, qStart: 0, lastTick: 0, readyLeft: 0,
+    paused: false, hold: null, reset: false, lastReveal: null, lastEnd: null, savedText: '', t: new Timers()
+  };
+}
 function openRoom(settings) {
   if (typeof Peer === 'undefined') { toast('Collegamento non disponibile: controlla la connessione e ricarica la pagina', 5000); return; }
-  H = {
-    settings, players: new Map(), phase: 'lobby', code: null, peer: null, qs: [], qi: -1, answers: {}, dur: 0, qStart: 0,
-    timer: null, autoT: null, introT: null, readyT: null, readyLeft: 0, hb: null, paused: false, reset: false,
-    lastReveal: null, lastEnd: null, chat: []
-  };
-  document.body.classList.toggle('tv', settings.tv);
-  $('#l-chat .chatin').classList.toggle('hidden', settings.tv);
-  renderChat('l-chat', H.chat, 'host', true);
+  if (P) leaveGame(true);
+  H = newHost(settings);
   if (!settings.tv) H.players.set('host', newPlayer('host', settings.hostName, null, true));
-  $('#l-site').textContent = baseUrl().replace(/^https?:\/\//, '');
-  $('#l-code').textContent = '····';
-  $('#l-qr').textContent = '';
-  $('#l-status').textContent = 'Collegamento in corso…';
-  $('#l-teamhint').textContent = settings.teams.length ? 'Tocca un nome per cambiargli squadra.' : '';
+  hostScreens();
   show('lobby');
   renderLobby();
   startPeer();
+  startHostTimers();
+  saveHost(true);
+}
+function hostScreens() {
+  document.body.classList.toggle('tv', H.settings.tv);
+  $('#l-chat .chatin').classList.toggle('hidden', H.settings.tv);
+  renderChat('l-chat', H.chat, 'host', true);
+  $('#l-site').textContent = baseUrl().replace(/^https?:\/\//, '');
+  $('#l-code').textContent = H.code || '····';
+  $('#l-qr').textContent = '';
+  $('#l-status').textContent = 'Collegamento in corso…';
+  $('#l-teamhint').textContent = H.settings.teams.length ? 'Tocca un nome per cambiargli squadra.' : '';
+  $('#h-resume').classList.add('hidden');
+}
+function startHostTimers() {
+  H.t.every('beat', HB_MS, hostBeat);
   keepAwake();
-  H.hb = setInterval(hostBeat, HB_MS);
 }
 function newPlayer(id, name, conn, isHost) {
-  return { id, name, conn, connected: true, isHost: !!isHost, score: 0, correct: 0, ready: false,
+  return { id, name, conn, connected: !!(conn || isHost), isHost: !!isHost, score: 0, correct: 0, ready: false,
     team: H.settings.teams.length ? smallestTeam() : null, lastSeen: Date.now(), lastSync: 0, lastChat: 0, wasLive: true };
 }
 function smallestTeam() {
@@ -460,13 +547,20 @@ function smallestTeam() {
   H.players.forEach((p) => { if (p.team !== null) cnt[p.team]++; });
   return cnt.indexOf(Math.min(...cnt));
 }
-function startPeer() {
-  const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  H.code = Array.from({ length: 4 }, () => A[Math.floor(Math.random() * A.length)]).join('');
+// code: riapre la sala con lo stesso codice (partita ripristinata o servizio caduto); senza: ne genera uno nuovo
+function startPeer(code) {
+  if (H.peer && !H.peer.destroyed) { try { H.peer.destroy(); } catch (e) { /* ignorato */ } }
+  if (code) H.code = code;
+  else {
+    const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    H.code = Array.from({ length: 4 }, () => A[Math.floor(Math.random() * A.length)]).join('');
+  }
+  tabMark.set('host:' + H.code);
   const peer = new Peer(PREFIX + H.code, peerOpts());
   H.peer = peer;
   peer.on('open', () => {
     if (!H || H.peer !== peer) return;
+    H.peerOpenAt = Date.now();
     $('#l-code').textContent = H.code;
     $('#l-status').textContent = 'Pronto. Aspetto i giocatori…';
     if (!$('#l-qr').firstChild) {
@@ -475,12 +569,21 @@ function startPeer() {
         $('#l-qr').innerHTML = qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true }); // SVG generato dalla libreria, non da input esterni
       } catch (e) { /* QR facoltativo */ }
     }
+    if (H.hold) holdTick();
+    saveHost(true);
   });
   peer.on('connection', setupHostConn);
   peer.on('disconnected', () => { setTimeout(() => { if (H && H.peer === peer) retrySignal(peer); }, 1500); });
   peer.on('error', (err) => {
     if (!H || H.peer !== peer) return;
-    if (err.type === 'unavailable-id' && H.phase === 'lobby' && !peer.open) { peer.destroy(); startPeer(); return; } // codice già in uso: ne genero un altro
+    if (err.type === 'unavailable-id' && !peer.open) {
+      try { peer.destroy(); } catch (e) { /* ignorato */ }
+      // sala nuova e vuota: prendo un altro codice; altrimenti il codice è già stato dato agli altri e lo riprendo appena si libera
+      if (!H.keepCode && H.phase === 'lobby' && !Array.from(H.players.values()).some((p) => !p.isHost)) { startPeer(); return; }
+      $('#l-status').textContent = 'Riapro la sala ' + H.code + '…';
+      setTimeout(() => { if (H && H.peer === peer) startPeer(H.code); }, 2500);
+      return;
+    }
     if (['network', 'server-error', 'socket-error', 'socket-closed'].includes(err.type)) {
       $('#l-status').textContent = 'Collegamento al servizio instabile: chi è già dentro continua a giocare. Riprovo…';
       setTimeout(() => { if (H && H.peer === peer) retrySignal(peer); }, 2000);
@@ -491,11 +594,13 @@ function setupHostConn(conn) {
   conn.on('data', (msg) => { try { onHostMsg(conn, msg); } catch (e) { console.warn(e); } });
   conn.on('close', () => {
     if (!H) return;
-    H.players.forEach((p) => { if (p.conn === conn) p.connected = false; });
+    H.players.forEach((p) => { if (p.conn === conn) { p.connected = false; if (!p.left) p.lostAt = Date.now(); } });
     afterPlayersChange();
   });
 }
 function isLive(p) { return p.isHost || (p.connected && Date.now() - p.lastSeen < ABSENT_MS); }
+// chi aspetto prima di chiudere la domanda: anche chi è caduto da pochi secondi (di solito rientra subito)
+function awaited(p) { return isLive(p) || (!p.connected && Date.now() - (p.lostAt || 0) < DROP_MS); }
 function livePlayers() { return Array.from(H.players.values()).filter(isLive); }
 function sendTo(p, msg) { if (p.conn && p.conn.open) { try { p.conn.send(msg); } catch (e) { /* canale in chiusura */ } } }
 function broadcast(msg) { H.players.forEach((p) => { if (!p.isHost) sendTo(p, msg); }); }
@@ -503,50 +608,32 @@ function lobbyMsg() {
   return { t: 'lobby', teams: H.settings.teams,
     players: Array.from(H.players.values()).map((p) => ({ id: p.id, name: p.name, team: p.team, on: isLive(p), ready: p.ready })) };
 }
+function holdReason() { return H.hold ? H.hold.reason : 0; }
 // stato completo per chi entra, rientra o è rimasto indietro
 function sendState(p) {
   if (!H || p.isHost) return;
   if (H.phase === 'lobby') { sendTo(p, { t: 'tolobby' }); sendTo(p, lobbyMsg()); }
   else if (H.phase === 'intro') sendTo(p, introMsg());
-  else if (H.phase === 'question') sendTo(p, questionMsg(!!H.answers[p.id]));
+  else if (H.phase === 'question') sendTo(p, questionMsg(p));
   else if (H.phase === 'reveal') sendTo(p, H.lastReveal);
   else if (H.phase === 'end') sendTo(p, H.lastEnd);
 }
 function hostBeat() {
   if (!H) return;
-  retrySignal(H.peer);
-  broadcast({ t: 'hb', ph: H.phase, n: H.qi });
+  // se il servizio di presentazione non ha mai risposto, PeerJS butta via il collegamento: lo ricreo con lo stesso codice
+  if (!H.peer || H.peer.destroyed) startPeer(H.code); else retrySignal(H.peer);
+  broadcast({ t: 'hb', ph: H.phase, n: H.qi, hold: holdReason(), ts: Date.now() });
   // chi non risponde da troppo tempo non viene più aspettato (e torna appena si rifà vivo)
   let changed = false;
   H.players.forEach((p) => { const l = isLive(p); if (l !== p.wasLive) { p.wasLive = l; changed = true; } });
   if (changed) afterPlayersChange();
+  saveHost(true);
 }
 function onHostMsg(conn, msg) {
   if (!H || !msg || typeof msg !== 'object') return;
-  if (msg.t === 'join') {
-    const id = String(msg.id || '').slice(0, 40) || randId();
-    let p = H.players.get(id);
-    const isNew = !p;
-    if (p) {
-      if (p.conn && p.conn !== conn) { try { p.conn.close(); } catch (e) { /* già chiusa */ } }
-      p.conn = conn; p.connected = true; p.lastSeen = Date.now(); p.wasLive = true;
-    } else {
-      if (H.players.size >= MAX_PLAYERS) { try { conn.send({ t: 'full' }); } catch (e) { /* ignorato */ } setTimeout(() => conn.close(), 500); return; }
-      let name = cleanName(msg.name) || 'Giocatore';
-      const taken = new Set(Array.from(H.players.values()).map((x) => x.name.toLowerCase()));
-      if (taken.has(name.toLowerCase())) { let k = 2; while (taken.has((name + ' ' + k).toLowerCase())) k++; name = name.slice(0, 13) + ' ' + k; }
-      p = newPlayer(id, name, conn, false);
-      if (H.settings.teams.length && Number.isInteger(msg.team) && msg.team >= 0 && msg.team < H.settings.teams.length) p.team = msg.team;
-      H.players.set(id, p);
-    }
-    sendTo(p, { t: 'welcome', id: p.id, name: p.name, team: p.team, teams: H.settings.teams, chat: H.chat, ph: H.phase });
-    if (H.phase !== 'lobby') sendState(p);
-    afterPlayersChange();
-    if (isNew && H.phase === 'lobby') toast(p.name + ' è nella sala');
-    return;
-  }
+  if (msg.t === 'join') { hostJoin(conn, msg); return; }
   const p = Array.from(H.players.values()).find((x) => x.conn === conn);
-  if (!p) return;
+  if (!p) { try { conn.send({ t: 'who' }); } catch (e) { /* canale in chiusura */ } return; } // canale sconosciuto: si ripresenti
   p.lastSeen = Date.now();
   if (!p.connected) { p.connected = true; afterPlayersChange(); }
   switch (msg.t) {
@@ -556,51 +643,75 @@ function onHostMsg(conn, msg) {
       if (behind && Date.now() - p.lastSync > 1500) { p.lastSync = Date.now(); sendState(p); }
       break;
     }
-    case 'answer': registerAnswer(p.id, msg.n, msg.c); break;
+    case 'sync': if (Date.now() - p.lastSync > 800) { p.lastSync = Date.now(); sendState(p); } break;
+    case 'answer': registerAnswer(p.id, msg.n, msg.c, msg.ms); break;
     case 'chat': hostChat(p.id, msg.text); break;
     case 'team':
       if (H.phase === 'lobby' && Number.isInteger(msg.team) && msg.team >= 0 && msg.team < H.settings.teams.length) { p.team = msg.team; afterPlayersChange(); }
       break;
     case 'ready': if (H.phase === 'lobby') { p.ready = !!msg.v; afterPlayersChange(); } break;
-    case 'leave':
-      if (H.phase === 'lobby') H.players.delete(p.id); else p.connected = false;
+    case 'leave': // uscita voluta: non lo aspetto
+      if (H.phase === 'lobby') H.players.delete(p.id); else { p.connected = false; p.left = true; p.lostAt = 0; }
       afterPlayersChange();
       break;
     default: break;
   }
 }
+function hostJoin(conn, msg) {
+  const id = String(msg.id || '').slice(0, 40) || randId();
+  let p = H.players.get(id);
+  const isNew = !p;
+  if (p) {
+    if (p.isHost) return;
+    if (p.conn && p.conn !== conn) { try { p.conn.close(); } catch (e) { /* già chiusa */ } }
+    p.conn = conn; p.connected = true; p.left = false; p.lastSeen = Date.now(); p.wasLive = true;
+  } else {
+    if (H.players.size >= MAX_PLAYERS) { try { conn.send({ t: 'full' }); } catch (e) { /* ignorato */ } setTimeout(() => conn.close(), 500); return; }
+    let name = cleanName(msg.name) || 'Giocatore';
+    const taken = new Set(Array.from(H.players.values()).map((x) => x.name.toLowerCase()));
+    if (taken.has(name.toLowerCase())) { let k = 2; while (taken.has((name.slice(0, 13) + ' ' + k).toLowerCase())) k++; name = name.slice(0, 13) + ' ' + k; }
+    p = newPlayer(id, name, conn, false);
+    if (H.settings.teams.length && Number.isInteger(msg.team) && msg.team >= 0 && msg.team < H.settings.teams.length) p.team = msg.team;
+    H.players.set(id, p);
+    H.keepCode = true; // da ora il codice è "pubblico": se il servizio cade lo riprendo uguale
+  }
+  sendTo(p, { t: 'welcome', id: p.id, name: p.name, team: p.team, teams: H.settings.teams, chat: H.chat, ph: H.phase, n: H.qi, hold: holdReason() });
+  if (H.phase !== 'lobby') sendState(p);
+  afterPlayersChange();
+  if (isNew && H.phase === 'lobby') toast(p.name + ' è nella sala');
+  if (H.hold) holdTick();
+  saveHost(true);
+}
 function afterPlayersChange() {
   if (!H) return;
   if (H.phase === 'lobby') { renderLobby(); broadcast(lobbyMsg()); checkAllReady(); }
   else if (H.phase === 'question') { renderAnswered(); checkAllAnswered(); }
+  saveHost();
 }
 
 /* --- sala d'attesa --- */
 function checkAllReady() {
   if (!H || H.phase !== 'lobby') return;
   const act = livePlayers();
-  const ok = act.length >= (H.settings.tv ? 1 : 2) && act.every((p) => p.ready);
-  if (ok && !H.readyT) {
-    H.readyLeft = 5;
-    const tick = () => {
-      if (!H || H.phase !== 'lobby') return;
-      if (H.readyLeft <= 0) { H.readyT = null; startGame(); return; }
-      broadcast({ t: 'countdown', s: H.readyLeft });
-      H.readyT = true; renderReadyInfo();
-      H.readyLeft--;
-      H.readyT = setTimeout(tick, 1000);
-    };
-    tick();
-  } else if (!ok && H.readyT) {
-    clearTimeout(H.readyT); H.readyT = null;
-    broadcast({ t: 'countdown', s: -1 });
-    renderReadyInfo();
-  }
+  const ok = !H.hold && act.length >= (H.settings.tv ? 1 : 2) && act.every((p) => p.ready);
+  if (ok && !H.readyLeft) { H.readyLeft = READY_S; readyTick(); }
+  else if (!ok && H.readyLeft) { cancelReady(); }
+}
+function readyTick() {
+  if (!H || H.phase !== 'lobby' || !H.readyLeft) return;
+  broadcast({ t: 'countdown', s: H.readyLeft });
+  renderReadyInfo();
+  H.t.once('ready', 1000, () => { if (!H || !H.readyLeft) return; H.readyLeft--; if (H.readyLeft) readyTick(); else startGame(); });
+}
+function cancelReady() {
+  H.t.clear('ready'); H.readyLeft = 0;
+  broadcast({ t: 'countdown', s: -1 });
+  renderReadyInfo();
 }
 function renderReadyInfo() {
   const act = livePlayers();
   const info = $('#l-ready');
-  if (H.readyT) { info.textContent = 'Tutti pronti! Si parte tra ' + H.readyLeft + '…'; info.className = 'readyinfo go'; }
+  if (H.readyLeft) { info.textContent = 'Tutti pronti! Si parte tra ' + H.readyLeft + '…'; info.className = 'readyinfo go'; }
   else { info.textContent = act.length ? act.filter((p) => p.ready).length + ' su ' + act.length + ' pronti' : ''; info.className = 'readyinfo'; }
   const me = H.players.get('host');
   const btn = $('#l-me-ready');
@@ -624,11 +735,11 @@ function renderLobby() {
     list.appendChild(c);
   });
   const active = ps.filter(isLive).length;
-  $('#l-count').textContent = active === 1 ? '1 giocatore' : active + ' giocatori';
+  $('#l-count').textContent = active ? plural(active, 'giocatore', 'giocatori') : 'Nessun giocatore';
   $('#l-start').disabled = active < 1;
   renderReadyInfo();
 }
-$('#l-start').addEventListener('click', () => { if (H && H.phase === 'lobby') startGame(); });
+$('#l-start').addEventListener('click', () => { if (H && H.phase === 'lobby' && !H.hold) startGame(); });
 $('#l-share').addEventListener('click', async () => {
   if (!H || !H.code) return;
   const url = baseUrl() + '?p=' + H.code;
@@ -638,14 +749,15 @@ $('#l-share').addEventListener('click', async () => {
 });
 $('#l-full').addEventListener('click', () => { const d = document.documentElement; if (d.requestFullscreen) d.requestFullscreen().catch(() => {}); });
 $('#l-close').addEventListener('click', () => { if (confirm('Chiudere la sala? I giocatori verranno scollegati.')) closeRoom(); });
+// chiusura voluta (✕, "Chiudi sala", "Esci"): avvisa tutti e dimentica la partita salvata
 function closeRoom() {
   if (!H) return;
   broadcast({ t: 'closed' });
-  [H.timer, H.hb].forEach(clearInterval);
-  [H.autoT, H.introT, H.readyT].forEach(clearTimeout);
+  H.t.clearAll();
   const peer = H.peer; H = null;
-  setTimeout(() => { try { peer.destroy(); } catch (e) { /* ignorato */ } }, 300);
-  stopCountdown(); hideIntro();
+  store.del(KEY.host); tabMark.del();
+  setTimeout(() => { try { if (peer) peer.destroy(); } catch (e) { /* ignorato */ } }, 300);
+  stopCountdown(); hideIntro(); setHold(null);
   document.body.classList.remove('tv');
   show('home');
 }
@@ -654,6 +766,7 @@ function pushChat(m) {
   broadcast({ t: 'chat', m });
   renderChat('l-chat', H.chat, 'host');
   if (m.id !== 'host' && H.phase === 'lobby') beep();
+  saveHost();
 }
 function hostChat(fromId, text) {
   if (!H) return;
@@ -666,10 +779,11 @@ setupChat('l-chat', (t) => hostChat('host', t));
 
 /* --- partita --- */
 function startGame() {
+  if (!H || H.phase !== 'lobby') return;
   const g = groups()[H.settings.group] || { used: [] };
   const pick = pickQuestions(H.settings.n, H.settings.cats, g.used, H.settings.level);
   if (!pick.list.length) { toast('Nessuna domanda con questi argomenti e questo livello'); return; }
-  clearTimeout(H.readyT); H.readyT = null;
+  H.t.clear('ready'); H.readyLeft = 0;
   H.qs = pick.list; H.reset = pick.reset; H.qi = -1;
   H.players.forEach((p) => { p.score = 0; p.correct = 0; p.ready = false; });
   H.paused = false; $('#g-pause').textContent = 'Pausa';
@@ -678,13 +792,16 @@ function startGame() {
   nextQuestion();
 }
 function introMsg() { return { t: 'intro', n: H.qi, total: H.qs.length, cat: catLabel(H.qs[H.qi].cat) }; }
-function questionMsg(already) {
-  const q = H.qs[H.qi];
+// tempo trascorso della domanda: in pausa resta fermo
+function elapsed() { return (H.hold ? H.hold.since : Date.now()) - H.qStart; }
+function questionMsg(p) {
+  const q = H.qs[H.qi]; const a = p && H.answers[p.id];
   return { t: 'q', n: H.qi, total: H.qs.length, cat: catName(q.cat), text: H.settings.showText ? q.text : null, opts: H.settings.showText ? q.opts : null,
-    dur: H.dur, left: Math.max(0, H.dur - (Date.now() - H.qStart)), already: !!already };
+    dur: H.dur, left: Math.max(0, H.dur - elapsed()), mine: a ? a.c : null, hold: holdReason(), ts: Date.now() };
 }
 function nextQuestion() {
-  clearTimeout(H.autoT);
+  if (!H || H.hold) return;
+  H.t.clear('auto');
   H.qi++;
   if (H.qi >= H.qs.length) { endGame(); return; }
   H.phase = 'intro'; H.answers = {};
@@ -692,36 +809,59 @@ function nextQuestion() {
   broadcast(m);
   hostCtl.classList.add('hidden');
   showIntro(m.n, m.total, m.cat);
-  clearTimeout(H.introT);
-  H.introT = setTimeout(beginQuestion, INTRO_MS);
+  H.t.once('intro', INTRO_MS, beginQuestion);
+  saveHost(true);
 }
 function beginQuestion() {
-  if (!H || H.phase !== 'intro') return;
+  if (!H || H.phase !== 'intro' || H.hold) return;
   H.phase = 'question'; H.answers = {}; H.dur = H.settings.time * 1000; H.qStart = Date.now();
-  broadcast(questionMsg(false));
-  const q = H.qs[H.qi];
-  renderQuestion({ n: H.qi, total: H.qs.length, cat: catName(q.cat), text: q.text, opts: q.opts, left: H.dur, dur: H.dur },
-    H.settings.tv ? 'tv' : 'play', (c) => registerAnswer('host', H.qi, c));
+  H.players.forEach((p) => { if (!p.isHost) sendTo(p, questionMsg(p)); });
+  hostQuestionView();
+  startQuestionTimer();
+  saveHost(true);
+}
+function hostQuestionView() {
+  const q = H.qs[H.qi]; const mine = H.answers.host;
+  renderQuestion({ n: H.qi, total: H.qs.length, cat: catName(q.cat), text: q.text, opts: q.opts, picked: mine ? mine.c : null },
+    H.settings.tv ? 'tv' : 'play', { left: () => (H ? H.dur - elapsed() : 0), dur: H.dur }, hostPick);
   hostCtl.classList.add('hidden');
   renderAnswered();
-  clearInterval(H.timer);
-  H.timer = setInterval(() => { if (Date.now() - H.qStart >= H.dur + 400) reveal(); }, 100);
 }
-function registerAnswer(id, n, c) {
-  if (!H || H.phase !== 'question' || n !== H.qi) return;
+function hostPick(c) {
+  if (!H || H.phase !== 'question' || H.hold || elapsed() >= H.dur) { lockOptions('Tempo scaduto'); return false; }
+  registerAnswer('host', H.qi, c);
+  return true;
+}
+function startQuestionTimer() {
+  H.lastTick = Date.now();
+  H.t.every('q', 100, () => {
+    if (!H || H.hold || H.phase !== 'question') return;
+    const now = Date.now(); const gap = now - H.lastTick; H.lastTick = now;
+    // la pagina è rimasta ferma senza avvisare (telefono bloccato, browser sospeso): quel tempo non conta
+    if (gap > 2500) { H.qStart += gap - 100; H.players.forEach((p) => sendState(p)); }
+    if (elapsed() >= H.dur + GRACE_MS) reveal(); else checkAllAnswered();
+  });
+}
+/* ms: tempo misurato dal telefono di chi risponde, senza le pause e senza i ritardi di rete (giusto anche se la rete
+   o l'organizzatore hanno avuto un intoppo). Ogni risposta riceve una conferma, anche se doppia o fuori tempo. */
+function registerAnswer(id, n, c, ms) {
+  if (!H) return;
   const p = H.players.get(id);
-  if (H.answers[id]) { if (p && !p.isHost) sendTo(p, { t: 'ack', n }); return; } // doppione: confermo e basta
-  if (!Number.isInteger(c) || c < 0 || c > 3) return;
-  const ms = Date.now() - H.qStart;
-  if (ms > H.dur + 800) return;
-  H.answers[id] = { c, ms };
-  if (p && !p.isHost) sendTo(p, { t: 'ack', n });
-  renderAnswered();
-  checkAllAnswered();
+  if (!p) return;
+  const open = H.phase === 'question' && n === H.qi && !H.answers[id] && Number.isInteger(c) && c >= 0 && c <= 3;
+  if (open && !(p.isHost && (H.hold || elapsed() > H.dur))) {
+    const t = (!p.isHost && Number.isFinite(ms)) ? Math.max(0, ms) : elapsed();
+    H.answers[id] = { c, ms: Math.min(t, H.dur) };
+    renderAnswered();
+    saveHost(true); // salvata prima di confermarla: se la pagina si ricarica non va persa
+    checkAllAnswered();
+  }
+  if (!p.isHost && Number.isInteger(n)) sendTo(p, { t: 'ack', n });
 }
 function checkAllAnswered() {
-  const act = livePlayers();
-  if (act.length && act.every((p) => H.answers[p.id])) setTimeout(() => { if (H && H.phase === 'question') reveal(); }, 600);
+  if (!H || H.hold || H.phase !== 'question' || H.t.has('allIn')) return;
+  const act = Array.from(H.players.values()).filter(awaited);
+  if (act.length && act.every((p) => H.answers[p.id])) H.t.once('allIn', ALL_IN_MS, () => { if (H && H.phase === 'question' && !H.hold) reveal(); });
 }
 function renderAnswered() {
   const box = $('#g-answered'); box.textContent = '';
@@ -739,8 +879,8 @@ function ranking() {
     .sort((a, b) => b.score - a.score || b.correct - a.correct);
 }
 function reveal() {
-  if (!H || H.phase !== 'question') return;
-  clearInterval(H.timer);
+  if (!H || H.phase !== 'question' || H.hold) return;
+  H.t.clear('q', 'allIn');
   H.phase = 'reveal';
   const q = H.qs[H.qi];
   const results = {};
@@ -755,34 +895,41 @@ function reveal() {
     ranking: ranking(), teams: H.settings.teams.length ? teamScores() : null, last: H.qi === H.qs.length - 1 };
   H.lastReveal = msg;
   broadcast(msg);
-  showReveal(msg, H.settings.tv ? null : 'host', true);
-  $('#g-next').textContent = msg.last ? 'Classifica finale ›' : 'Avanti ›';
+  hostRevealView();
   scheduleAuto();
+  saveHost(true);
+}
+function hostRevealView() {
+  $('#g-pause').classList.remove('hidden'); // l'allenamento lo nasconde
+  showReveal(H.lastReveal, H.settings.tv ? null : 'host', true);
+  $('#g-next').textContent = H.lastReveal.last ? 'Classifica finale ›' : 'Avanti ›';
+  $('#g-pause').textContent = H.paused ? 'Riprendi' : 'Pausa';
 }
 function scheduleAuto() {
-  clearTimeout(H.autoT);
-  if (!H.paused) H.autoT = setTimeout(() => { if (H && H.phase === 'reveal') nextQuestion(); }, REVEAL_MS);
+  H.t.clear('auto');
+  if (!H.paused && !H.hold) H.t.once('auto', REVEAL_MS, () => { if (H && H.phase === 'reveal' && !H.hold) nextQuestion(); });
 }
 $('#g-next').addEventListener('click', () => {
-  if (H && H.phase === 'reveal') nextQuestion();
+  if (H) { if (H.phase === 'reveal' && !H.hold) nextQuestion(); }
   else if (T && T.phase === 'reveal') trainNext();
 });
 $('#g-pause').addEventListener('click', () => {
   if (!H) return;
   H.paused = !H.paused;
   $('#g-pause').textContent = H.paused ? 'Riprendi' : 'Pausa';
-  if (H.phase === 'reveal') { if (H.paused) clearTimeout(H.autoT); else scheduleAuto(); }
+  if (H.phase === 'reveal') scheduleAuto();
+  saveHost();
 });
 function endGame() {
-  clearInterval(H.timer); clearTimeout(H.autoT);
+  H.t.clear('q', 'auto', 'allIn', 'intro');
   H.phase = 'end';
   const rank = ranking();
   const teams = H.settings.teams.length ? teamScores() : null;
-  const saved = saveMatch(rank, teams);
-  const msg = { t: 'end', ranking: rank, teams, total: H.qs.length };
-  H.lastEnd = msg;
-  broadcast(msg);
-  showEnd(msg, H.settings.tv ? null : 'host', saved, true);
+  H.savedText = saveMatch(rank, teams);
+  H.lastEnd = { t: 'end', ranking: rank, teams, total: H.qs.length };
+  broadcast(H.lastEnd);
+  showEnd(H.lastEnd, H.settings.tv ? null : 'host', H.savedText, true);
+  saveHost(true);
 }
 function saveMatch(rank, teams) {
   const all = groups(); const name = H.settings.group;
@@ -812,69 +959,221 @@ function saveMatch(rank, teams) {
   saveGroups(all);
   return 'Risultati salvati nella classifica del gruppo "' + name + '".';
 }
+// rivincita: restano tutti quelli ancora collegati (anche se in questo momento hanno il telefono in tasca)
 $('#e-again').addEventListener('click', () => {
-  if (!H) return;
-  H.phase = 'lobby'; H.qi = -1;
-  H.players.forEach((p, id) => { if (!isLive(p)) H.players.delete(id); p.ready = false; });
+  if (!H || H.phase !== 'end') return;
+  Object.assign(H, { phase: 'lobby', qi: -1, qs: [], answers: {}, lastReveal: null, lastEnd: null, savedText: '' });
+  H.players.forEach((p, id) => { if (!p.isHost && !p.connected) H.players.delete(id); p.ready = false; });
   broadcast({ t: 'tolobby' });
   afterPlayersChange();
   show('lobby');
+  saveHost(true);
 });
 
-/* ================================================================ GIOCATORE */
+/* --- l'organizzatore esce dalla pagina ---
+   La sala resta aperta e la partita va in pausa: il tempo della domanda si ferma per tutti. Al ritorno riprende
+   appena chi si stava ricollegando è di nuovo dentro (al massimo WAIT_MS). Se la pagina viene ricaricata o
+   riaperta, la partita salvata si ripristina con lo stesso codice e gli stessi punteggi. */
+function holdGame(reason) {
+  if (!H.hold) {
+    H.hold = { since: Date.now(), reason, backAt: 0, wait: Array.from(H.players.values()).filter((p) => !p.isHost && isLive(p)).map((p) => p.id) };
+    H.t.clear('q', 'auto', 'intro', 'allIn');
+    if (H.readyLeft) cancelReady();
+  } else { H.hold.reason = reason; H.hold.backAt = 0; }
+  broadcast({ t: 'hold', r: reason });
+}
+function hostAway() {
+  if (!H || H.phase === 'end') return;
+  if (!H.hold || H.hold.reason !== 'away') holdGame('away');
+  H.t.clear('hold');
+  saveHost(true);
+}
+function hostBack() {
+  if (!H || !H.hold || H.hold.reason !== 'away' || document.visibilityState !== 'visible') return;
+  H.hold.reason = 'back'; H.hold.backAt = Date.now();
+  if (!H.peer || H.peer.destroyed) startPeer(H.code); else retrySignal(H.peer);
+  broadcast({ t: 'hb', ph: H.phase, n: H.qi, hold: 'back', ts: Date.now() }); // chi ha il canale ancora aperto risponde subito
+  keepAwake();
+  H.t.every('hold', 300, holdTick);
+  holdTick();
+}
+function playerBack(id) {
+  const p = H.players.get(id);
+  return !p || (p.connected && !!p.conn && p.conn.open && p.lastSeen >= H.hold.backAt);
+}
+function holdTick() {
+  if (!H || !H.hold || H.hold.reason === 'away') return;
+  const inGame = ['intro', 'question', 'reveal'].includes(H.phase);
+  const restore = H.hold.reason === 'restore';
+  const from = restore ? (H.peerOpenAt >= H.hold.backAt ? H.peerOpenAt : 0) : H.hold.backAt;
+  const back = H.hold.wait.filter(playerBack).length;
+  if (!inGame || back === H.hold.wait.length || (from && Date.now() - from > WAIT_MS)) { resumeGame(); return; }
+  setHold({ t: restore ? 'Partita ripristinata' : 'Bentornato!',
+    p: restore && !from ? 'Riapro la sala ' + H.code + '…' : 'Riprendo appena tutti sono di nuovo collegati (' + back + ' su ' + H.hold.wait.length + ')…', go: true });
+}
+function resumeGame() {
+  if (!H || !H.hold) return;
+  const gone = Date.now() - H.hold.since;
+  // chi non è ancora rientrato viene aspettato ancora qualche secondo, come un collegamento appena caduto
+  H.hold.wait.forEach((id) => { const p = H.players.get(id); if (p && !p.connected) p.lostAt = Date.now(); });
+  H.hold = null;
+  H.t.clear('hold');
+  setHold(null);
+  broadcast({ t: 'resume' });
+  if (H.phase === 'question') {
+    H.qStart += gone;
+    H.players.forEach((p) => sendState(p));
+    if (questionShown()) {
+      if (!H.answers.host && H.dur - elapsed() > 0) unlockOptions();
+      startCountdown(() => (H ? H.dur - elapsed() : 0), H.dur, () => lockOptions('Tempo scaduto'));
+    } else hostQuestionView();
+    startQuestionTimer();
+    checkAllAnswered();
+  } else if (H.phase === 'intro') {
+    const m = introMsg(); broadcast(m); showIntro(m.n, m.total, m.cat);
+    H.t.once('intro', INTRO_MS, beginQuestion);
+  } else if (H.phase === 'reveal') {
+    scheduleAuto();
+  } else if (H.phase === 'lobby') {
+    afterPlayersChange();
+  }
+  saveHost(true);
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && (H || P || T)) keepAwake();
+  if (H) { if (document.visibilityState === 'hidden') hostAway(); else hostBack(); }
+});
+window.addEventListener('pagehide', () => { if (H) hostAway(); });
+document.addEventListener('freeze', () => { if (H) hostAway(); });
+document.addEventListener('resume', () => { if (H) hostBack(); });
+window.addEventListener('pageshow', (e) => { if (H && e.persisted) hostBack(); });
+
+/* --- copia della partita sul dispositivo dell'organizzatore --- */
+function snapshot() {
+  return { v: 1, at: Date.now(), code: H.code, settings: H.settings, phase: H.phase, qs: H.qs, qi: H.qi, answers: H.answers, dur: H.dur,
+    elapsed: H.phase === 'question' ? Math.max(0, elapsed()) : 0, paused: H.paused, reset: H.reset,
+    lastReveal: H.lastReveal, lastEnd: H.lastEnd, savedText: H.savedText, chat: H.chat,
+    players: Array.from(H.players.values()).map((p) => ({ id: p.id, name: p.name, isHost: p.isHost, score: p.score, correct: p.correct, team: p.team,
+      ready: p.ready, on: !p.isHost && (H.hold ? H.hold.wait.includes(p.id) : isLive(p)) })) };
+}
+function saveHost(now) {
+  if (!H || !H.code) return;
+  if (!now) { if (!H.t.has('save')) H.t.once('save', 400, () => saveHost(true)); return; }
+  H.t.clear('save');
+  store.set(KEY.host, snapshot());
+}
+function validSnapshot(s) {
+  return !!(s && s.v === 1 && validCode(s.code) && s.settings && Array.isArray(s.players)
+    && Date.now() - (+s.at || 0) < KEEP_MS && ['lobby', 'intro', 'question', 'reveal', 'end'].includes(s.phase));
+}
+function restoreHost(s) {
+  if (typeof Peer === 'undefined' || !validSnapshot(s)) return false;
+  if (P) leaveGame(true);
+  H = newHost(s.settings);
+  Object.assign(H, { phase: s.phase, qs: s.qs || [], qi: s.qi, answers: s.answers || {}, dur: +s.dur || 0, paused: !!s.paused, reset: !!s.reset,
+    keepCode: true, lastReveal: s.lastReveal || null, lastEnd: s.lastEnd || null, savedText: s.savedText || '', chat: Array.isArray(s.chat) ? s.chat : [], code: s.code });
+  if (['intro', 'question', 'reveal'].includes(H.phase) && !H.qs[H.qi]) H.phase = 'lobby';
+  if (H.phase === 'reveal' && !H.lastReveal) H.phase = 'intro';
+  if (H.phase === 'end' && !H.lastEnd) H.phase = 'lobby';
+  s.players.forEach((x) => {
+    if (!x || typeof x.id !== 'string') return;
+    H.players.set(x.id, { id: x.id, name: cleanName(x.name) || 'Giocatore', conn: null, connected: !!x.isHost, isHost: !!x.isHost,
+      score: +x.score || 0, correct: +x.correct || 0, ready: false, team: Number.isInteger(x.team) ? x.team : null,
+      lastSeen: x.isHost ? Date.now() : 0, lastSync: 0, lastChat: 0, wasLive: !!x.isHost });
+  });
+  hostScreens();
+  const me = H.settings.tv ? null : 'host';
+  if (H.phase === 'lobby') { show('lobby'); renderLobby(); }
+  else if (H.phase === 'end') showEnd(H.lastEnd, me, H.savedText, true);
+  else {
+    H.hold = { since: Date.now(), reason: 'restore', backAt: Date.now(), wait: s.players.filter((x) => x && x.on).map((x) => x.id) };
+    if (H.phase === 'question') { H.qStart = H.hold.since - (+s.elapsed || 0); hostQuestionView(); show('game'); }
+    else if (H.phase === 'reveal') { hostQuestionView(); hostRevealView(); show('game'); }
+    else { const m = introMsg(); showIntro(m.n, m.total, m.cat); }
+    H.t.every('hold', 300, holdTick);
+    holdTick();
+  }
+  startPeer(s.code);
+  startHostTimers();
+  saveHost(true);
+  return true;
+}
+// partita lasciata aperta (scheda chiusa, browser chiuso): la propongo dalla home quando nessun'altra scheda la sta ospitando
+function offerResume() {
+  ui.clear('offer');
+  const s = store.get(KEY.host, null);
+  if (!validSnapshot(s)) { if (s) store.del(KEY.host); $('#h-resume').classList.add('hidden'); return; }
+  if (H) return;
+  const age = Date.now() - s.at;
+  // un'altra scheda la ospita ancora se la copia viene aggiornata (ogni HB_MS): ricontrollo fra poco
+  if (age < HB_MS * 2.5) { ui.once('offer', HB_MS * 2.5 - age + 200, offerResume); return; }
+  $('#h-rcode').textContent = s.code;
+  $('#h-resume').classList.remove('hidden');
+}
+$('#h-rgo').addEventListener('click', () => {
+  $('#h-resume').classList.add('hidden');
+  if (!restoreHost(store.get(KEY.host, null))) { store.del(KEY.host); toast('Non è più possibile riprendere quella partita'); }
+});
+$('#h-rno').addEventListener('click', () => { store.del(KEY.host); $('#h-resume').classList.add('hidden'); });
+
+/* ================================================================ 9. GIOCATORE */
 let P = null;
-function myPid() { let id = store.get('sq_pid', null); if (!id) { id = randId(); store.set('sq_pid', id); } return id; }
+function myPid() { let id = store.get(KEY.pid, null); if (!id) { id = randId(); store.set(KEY.pid, id); } return id; }
+function prepareJoin() {
+  $('#j-name').value = store.get(KEY.name, ''); $('#j-status').textContent = ''; $('#j-go').disabled = false;
+  const sj = store.get(KEY.join, null); // ultima partita di questo telefono, se recente
+  if (!$('#j-code').value && sj && Date.now() - (+sj.at || 0) < KEEP_MS && validCode(sj.code)) $('#j-code').value = sj.code;
+}
 $('#j-code').addEventListener('input', (e) => { e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''); });
 $('#j-go').addEventListener('click', () => {
   const code = $('#j-code').value.trim().toUpperCase();
   const name = cleanName($('#j-name').value);
   if (code.length !== 4) { $('#j-status').textContent = 'Il codice ha 4 caratteri'; return; }
   if (!name) { $('#j-status').textContent = 'Scrivi il tuo nome'; return; }
-  store.set('sq_name', name);
+  store.set(KEY.name, name);
   joinGame(code, name);
 });
-function joinGame(code, name) {
+// again: rientro automatico dopo un ricaricamento della pagina (si insiste finché l'organizzatore non risponde)
+function joinGame(code, name, again) {
   if (typeof Peer === 'undefined') { $('#j-status').textContent = 'Collegamento non disponibile: controlla la connessione e ricarica la pagina.'; return; }
   if (P) leaveGame(true);
-  P = { code, name, id: myPid(), peer: null, conn: null, team: null, teams: [], connected: false, connecting: false, ever: false,
-    retries: 0, retryT: null, reconnectAt: 0, left: false, chat: [], ready: false, counting: false, ph: 'lobby', n: -1, lastMsg: Date.now(), pend: null };
+  P = { code, name, id: myPid(), peer: null, conn: null, team: null, teams: [], connected: false, connecting: false, ever: !!again,
+    findUntil: Date.now() + FIND_MS, retries: 0, reconnectAt: 0, left: false, chat: [], ready: false, counting: false,
+    ph: 'lobby', n: -1, lastMsg: Date.now(), hostHold: 0, q: null, mine: null, shownQ: -1, savedAt: 0, offs: [], off: 0, t: new Timers() };
+  tabMark.set('player:' + code);
+  rememberJoin();
   renderChat('w-chat', P.chat, P.id, true);
   renderReadyBtn();
   $('#w-readyinfo').className = 'readyinfo'; $('#w-readyinfo').textContent = 'Quando tutti sono pronti, la partita parte da sola.';
   $('#w-list').textContent = '';
+  $('#w-teams').classList.add('hidden');
   $('#j-status').textContent = 'Mi collego…';
   $('#j-go').disabled = true;
+  if (again) { $('#w-hello').textContent = 'Rientro nella partita ' + code + '…'; show('wait'); }
+  P.t.every('watch', HB_MS, watchdog);
+  P.t.every('hold', 1000, updatePlayerHold);
   connectPlayer();
   keepAwake();
 }
+function rememberJoin() { if (P) { P.savedAt = Date.now(); store.set(KEY.join, { code: P.code, name: P.name, at: P.savedAt }); } }
 function connectPlayer() {
   if (!P || P.left) return;
-  clearTimeout(P.retryT); P.retryT = null;
+  P.t.clear('retry');
   P.connecting = true;
   P.conn = null; // la vecchia connessione, chiudendosi, non deve far partire un altro tentativo
+  // se il collegamento al servizio è ancora buono lo riuso: è più veloce e pesa meno
+  if (P.peer && !P.peer.destroyed && P.peer.open && !P.noReuse) { dial(P.peer); return; }
+  P.noReuse = false;
   try { if (P.peer) P.peer.destroy(); } catch (e) { /* ignorato */ }
   const peer = new Peer(peerOpts());
   P.peer = peer;
-  let stage = 'server';
-  const timeout = setTimeout(() => {
-    if (!P || P.peer !== peer || P.connected) return;
-    failOrRetry(stage === 'server'
-      ? 'Non riesco a raggiungere il servizio di collegamento: prova a cambiare rete (Wi-Fi/dati) o a disattivare VPN e blocchi.'
-      : 'Partita trovata, ma il collegamento con chi l\'ha creata non riesce: prova a passare tutti sullo stesso Wi-Fi.');
-  }, 25000);
+  P.t.once('signal', 20000, () => {
+    if (P && P.peer === peer && P.connecting && !P.conn) failOrRetry('Non riesco a raggiungere il servizio di collegamento: prova a cambiare rete (Wi-Fi/dati) o a disattivare VPN e blocchi.');
+  });
   peer.on('open', () => {
-    if (!P || P.peer !== peer || P.conn) return;
-    stage = 'host';
-    if (!P.ever) $('#j-status').textContent = 'Partita trovata, mi collego…';
-    const conn = peer.connect(PREFIX + P.code, { reliable: true, serialization: 'json' });
-    P.conn = conn;
-    conn.on('open', () => {
-      clearTimeout(timeout);
-      Object.assign(P, { connected: true, connecting: false, ever: true, retries: 0, lastMsg: Date.now() });
-      conn.send({ t: 'join', id: P.id, name: P.name, team: P.team });
-    });
-    conn.on('data', (m) => { if (P && P.conn === conn) { try { onPlayerMsg(m); } catch (e) { console.warn(e); } } });
-    conn.on('close', () => { if (P && P.conn === conn) { P.connected = false; failOrRetry(); } });
+    if (!P || P.peer !== peer) return;
+    P.t.clear('signal');
+    if (P.connecting && !P.conn) dial(peer);
   });
   // il collegamento col servizio di presentazione cade spesso sulle reti mobili:
   // non serve per giocare, quindi lo ripristino in silenzio senza toccare il collegamento diretto
@@ -882,8 +1181,7 @@ function connectPlayer() {
   peer.on('error', (err) => {
     if (!P || P.peer !== peer) return;
     if (connOpen()) return; // il gioco funziona: l'errore riguarda solo il servizio di presentazione
-    clearTimeout(timeout);
-    if (P.ever) { failOrRetry(); return; }
+    P.t.clear('signal');
     failOrRetry(err.type === 'peer-unavailable'
       ? 'Partita non trovata: controlla il codice e che il telefono di chi l\'ha creata abbia lo schermo acceso con la sala aperta.'
       : ['network', 'server-error', 'socket-error', 'socket-closed'].includes(err.type)
@@ -891,65 +1189,145 @@ function connectPlayer() {
         : undefined);
   });
 }
+function dial(peer) {
+  const conn = peer.connect(PREFIX + P.code, { reliable: true, serialization: 'json' });
+  if (!conn) { P.noReuse = true; failOrRetry(); return; } // il servizio è caduto proprio adesso
+  P.conn = conn;
+  let opened = false;
+  P.t.once('dial', 20000, () => {
+    if (opened || !P || P.conn !== conn) return;
+    P.conn = null; P.noReuse = true;
+    try { conn.close(); } catch (e) { /* ignorato */ }
+    failOrRetry('Partita trovata, ma il collegamento con chi l\'ha creata non riesce: prova a passare tutti sullo stesso Wi-Fi.');
+  });
+  conn.on('open', () => {
+    opened = true;
+    if (!P || P.conn !== conn) { try { conn.close(); } catch (e) { /* tentativo superato */ } return; }
+    P.t.clear('dial');
+    Object.assign(P, { connected: true, connecting: false, ever: true, retries: 0, lastMsg: Date.now() });
+    conn.send({ t: 'join', id: P.id, name: P.name, team: P.team });
+  });
+  conn.on('data', (m) => { if (P && P.conn === conn) { try { onPlayerMsg(m); } catch (e) { console.warn(e); } } });
+  conn.on('close', () => { if (P && P.conn === conn) { P.t.clear('dial'); P.connected = false; failOrRetry(); } });
+}
 function failOrRetry(msg) {
   if (!P || P.left) return;
   P.connecting = false;
-  if (!P.ever) { // primo ingresso non riuscito: torno al modulo con la spiegazione
+  if (!P.ever) {
+    // primo ingresso: insisto per un po' (magari chi organizza ha cambiato app un attimo), poi spiego il problema
+    if (Date.now() < P.findUntil) {
+      $('#j-status').textContent = 'Cerco la partita ' + P.code + '…';
+      P.noReuse = true;
+      P.t.once('retry', 2000, connectPlayer);
+      return;
+    }
     $('#j-status').textContent = msg || 'Collegamento non riuscito. Riprova.';
     $('#j-go').disabled = false;
-    try { P.peer.destroy(); } catch (e) { /* ignorato */ }
-    P = null;
+    leaveGame(true);
     return;
   }
-  if (P.retryT) return;
+  if (P.t.has('retry')) return;
   P.retries++;
-  if (P.retries === 1 || P.retries % 5 === 0) toast('Connessione persa, mi ricollego…');
-  P.retryT = setTimeout(connectPlayer, P.retries < 3 ? 800 : 2500);
+  if ((P.retries === 1 || P.retries % 5 === 0) && $('#hold').classList.contains('hidden')) toast('Connessione persa, mi ricollego…');
+  P.t.once('retry', P.retries < 3 ? 800 : P.retries < 20 ? 2500 : 5000, connectPlayer);
 }
-/* Controllo del collegamento, volutamente delicato:
-   - canale chiuso: mi ricollego;
-   - canale aperto ma l'host tace (es. ha cambiato app per qualche secondo): non lo abbatto,
-     chiedo solo di riallinearmi; lo considero morto solo dopo STALE_MS di silenzio. */
 function connOpen() { return !!(P && P.conn && P.conn.open); }
-function forceReconnect(reason) {
+function forceReconnect() {
   if (!P || P.left || !P.ever) return;
   if (Date.now() - P.reconnectAt < 8000) return;
   P.reconnectAt = Date.now();
   P.connected = false;
-  if (reason) toast(reason);
   const old = P.conn; P.conn = null;
   try { if (old) old.close(); } catch (e) { /* già chiusa */ }
   connectPlayer();
 }
 function askSync() { if (connOpen()) { try { P.conn.send({ t: 'pong', ph: P.ph, n: P.n }); } catch (e) { /* ignorato */ } } }
-// la risposta viene rimandata finché chi ha creato la partita non conferma di averla ricevuta
-function sendAnswer() {
-  if (!P || !P.pend || !connOpen()) return;
-  if (P.ph !== 'question' || P.n !== P.pend.n) { P.pend = null; return; }
-  P.pend.t = Date.now();
-  try { P.conn.send({ t: 'answer', n: P.pend.n, c: P.pend.c }); } catch (e) { /* riprovo al prossimo giro */ }
-}
-setInterval(() => {
+/* Controllo del collegamento, volutamente delicato:
+   - canale chiuso: mi ricollego;
+   - canale aperto ma l'organizzatore tace (es. ha cambiato app): non lo abbatto, chiedo solo di riallinearmi;
+     lo considero morto solo dopo STALE_MS di silenzio. */
+function watchdog() {
   if (!P || !P.ever || P.left) return;
   const quiet = Date.now() - P.lastMsg;
-  if (!connOpen()) { if (!P.retryT && !P.connecting && quiet > 3000) forceReconnect('Mi ricollego…'); return; }
-  if (quiet > STALE_MS) { forceReconnect('Collegamento bloccato, mi ricollego…'); return; }
+  if (!connOpen()) { if (!P.t.has('retry') && !P.connecting && quiet > 3000) forceReconnect(); return; }
+  if (quiet > STALE_MS) { forceReconnect(); return; }
   if (quiet > 5000) askSync();
-  if (P.pend && Date.now() - P.pend.t > 1500) sendAnswer();
+  if (P.mine && !P.mine.acked && Date.now() - P.mine.sent > RESEND_MS) sendAnswer();
+  if (Date.now() - P.savedAt > 10000) rememberJoin();
   retrySignal(P.peer);
-}, HB_MS);
+}
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible' || !P || !P.ever || P.left) return;
-  if (connOpen()) askSync(); else if (!P.connecting) forceReconnect('Mi ricollego…');
+  if (connOpen()) askSync(); else if (!P.connecting) forceReconnect();
 });
+
+/* --- orologio locale della domanda: si ferma quando la partita è in pausa ---
+   Un messaggio può arrivare in ritardo (picchi delle reti mobili): confrontando l'orario di invio dei battiti con
+   quello di arrivo, il telefono stima di quanto è in ritardo ogni domanda e la fa finire insieme a quella dell'organizzatore. */
+function clockSample(ts) {
+  if (!Number.isFinite(ts)) return;
+  P.offs.push(ts - Date.now()); if (P.offs.length > 20) P.offs.shift();
+  P.off = Math.max(...P.offs); // il campione più alto è quello arrivato col ritardo minimo
+}
+function transit(ts) { return Number.isFinite(ts) && P.offs.length ? Math.max(0, Math.min(4000, Date.now() + P.off - ts)) : 0; }
+function qClock(m) { const now = performance.now(); return { n: m.n, dur: m.dur, base: m.dur - m.left + transit(m.ts), from: now, stop: m.hold ? now : 0 }; }
+function qElapsed() { const q = P && P.q; return q ? q.base + ((q.stop || performance.now()) - q.from) : 0; }
+function qLeft() { return P && P.q ? P.q.dur - qElapsed() : 0; }
+function qPause() { if (P && P.q && !P.q.stop) P.q.stop = performance.now(); }
+function qResume() { if (P && P.q && P.q.stop) { P.q.from += performance.now() - P.q.stop; P.q.stop = 0; } }
+// la risposta resta in memoria fino ai risultati: viene rimandata finché non è confermata, e di nuovo se l'organizzatore l'ha persa
+function pickAnswer(n, c) {
+  if (!P || P.mine) return false;
+  if (qLeft() <= 0) { lockOptions('Tempo scaduto'); return false; } // schermo rimasto indietro (telefono appena riacceso)
+  P.mine = { n, c, ms: Math.round(qElapsed()), acked: false, sent: 0 };
+  tabAnswer.set({ code: P.code, n, c, ms: P.mine.ms });
+  sendAnswer();
+}
+function sendAnswer() {
+  if (!P || !P.mine || P.mine.acked || !connOpen()) return;
+  if (P.ph !== 'question' || P.n !== P.mine.n) return;
+  P.mine.sent = Date.now();
+  try { P.conn.send({ t: 'answer', n: P.mine.n, c: P.mine.c, ms: P.mine.ms }); } catch (e) { /* riprovo al prossimo giro */ }
+}
+
+/* --- avviso "in pausa" del giocatore ---
+   - l'organizzatore ha detto che è uscito dalla pagina (o che sta riprendendo): lo dico;
+   - non lo sento da QUIET_MS: lo dico lo stesso (magari ha chiuso la scheda o è senza rete). */
+const HOLD_TEXT = {
+  away: ['Partita in pausa', 'L\'organizzatore è uscito un attimo dalla pagina: si riprende appena torna.'],
+  lobby: ['L\'organizzatore è uscito un attimo', 'La sala resta aperta: si parte quando torna.'],
+  back: ['Si riparte…', 'L\'organizzatore è tornato: aspettiamo un attimo che tutti siano di nuovo collegati.'],
+  restore: ['Si riparte…', 'L\'organizzatore ha riaperto la partita: aspettiamo un attimo che tutti siano di nuovo collegati.'],
+  lost: ['Collegamento in pausa', 'Non sento l\'organizzatore: mi ricollego da solo. Se ha chiuso la pagina, si riprende appena la riapre.']
+};
+function updatePlayerHold() {
+  if (!P || P.left || !P.ever) { if (!H) setHold(null); return; }
+  const quiet = Date.now() - P.lastMsg;
+  const r = P.hostHold || ((quiet > QUIET_MS || (!connOpen() && quiet > 2500)) ? 'lost' : null);
+  if (!r || onScreen('end')) { setHold(null); return; }
+  const inGame = onScreen('game');
+  const text = HOLD_TEXT[r === 'away' && onScreen('wait') ? 'lobby' : r];
+  setHold({ t: text[0], p: text[1], exit: inGame, banner: !inGame });
+}
+function setHostHold(r) {
+  if (!P) return;
+  const was = P.hostHold;
+  P.hostHold = r || 0;
+  if (P.hostHold) qPause(); else qResume();
+  // pausa finita ma il messaggio di ripresa non mi è arrivato: chiedo lo stato aggiornato
+  if (was && !P.hostHold && (P.ph === 'question' || P.ph === 'intro') && connOpen()) { try { P.conn.send({ t: 'sync' }); } catch (e) { /* ignorato */ } }
+  updatePlayerHold();
+}
 function leaveGame(silent) {
   if (!P) return;
   P.left = true;
-  clearTimeout(P.retryT);
+  P.t.clearAll();
   try { if (connOpen()) P.conn.send({ t: 'leave' }); } catch (e) { /* ignorato */ }
   const peer = P.peer; P = null;
+  store.del(KEY.join); tabMark.del();
   setTimeout(() => { try { if (peer) peer.destroy(); } catch (e) { /* ignorato */ } }, 300);
-  stopCountdown(); hideIntro();
+  stopCountdown(); hideIntro(); setHold(null);
+  $('#j-go').disabled = false;
   if (!silent) show('home');
 }
 $('#w-leave').addEventListener('click', () => { if (confirm('Uscire dalla partita?')) leaveGame(); });
@@ -959,20 +1337,27 @@ setupChat('w-chat', (t) => playerSend({ t: 'chat', text: t }));
 function onPlayerMsg(m) {
   if (!P || !m || typeof m !== 'object') return;
   P.lastMsg = Date.now();
+  if (m.t === 'hb' || m.t === 'q') clockSample(m.ts);
   switch (m.t) {
-    case 'hb': askSync(); break;
+    case 'hb': setHostHold(m.hold); askSync(); break;
+    case 'hold': setHostHold(m.r || 'away'); break;
+    case 'resume': setHostHold(0); break;
+    case 'who': if (connOpen()) P.conn.send({ t: 'join', id: P.id, name: P.name, team: P.team }); break;
     case 'full':
+      leaveGame(true); show('join');
       $('#j-status').textContent = 'La partita è al completo (' + MAX_PLAYERS + ' giocatori).';
-      leaveGame(true); show('join'); $('#j-go').disabled = false;
       break;
     case 'welcome':
       P.id = m.id; P.name = m.name; P.team = m.team; P.teams = m.teams || [];
+      // la domanda sullo schermo è ormai chiusa: niente tocchi finché non arriva lo stato aggiornato
+      if (P.ph === 'question' && (m.ph !== 'question' || m.n !== P.n)) { P.q = null; P.mine = null; lockOptions(''); }
       $('#j-go').disabled = false;
       $('#w-hello').textContent = 'Ciao ' + P.name + '!';
       if (Array.isArray(m.chat)) { P.chat = m.chat.slice(-60).map(sanitizeMsg).filter(Boolean); renderChat('w-chat', P.chat, P.id, true); }
       renderTeamPick();
-      if (m.ph === 'lobby') { P.ph = 'lobby'; P.n = -1; stopCountdown(); hideIntro(); show('wait'); }
-      setTimeout(sendAnswer, 300); // se una risposta era rimasta in sospeso durante il ricollegamento
+      if (m.ph === 'lobby') { Object.assign(P, { ph: 'lobby', n: -1, shownQ: -1, mine: null, q: null }); stopCountdown(); hideIntro(); show('wait'); }
+      setHostHold(m.hold);
+      rememberJoin();
       break;
     case 'lobby': {
       P.teams = m.teams || [];
@@ -984,7 +1369,8 @@ function onPlayerMsg(m) {
       break;
     }
     case 'tolobby':
-      Object.assign(P, { ph: 'lobby', n: -1, ready: false, counting: false, pend: null });
+      Object.assign(P, { ph: 'lobby', n: -1, ready: false, counting: false, mine: null, q: null, shownQ: -1 });
+      tabAnswer.set(null);
       renderReadyBtn(); stopCountdown(); hideIntro(); $('#g-score').textContent = '';
       $('#w-readyinfo').className = 'readyinfo';
       show('wait');
@@ -1006,29 +1392,51 @@ function onPlayerMsg(m) {
       Object.assign(P, { counting: false, ready: false });
       renderReadyBtn(); $('#w-readyinfo').className = 'readyinfo'; $('#g-score').textContent = '';
       break;
-    case 'intro':
-      Object.assign(P, { ph: 'intro', n: m.n, pend: null });
+    case 'intro': {
+      if (P.mine && P.mine.n !== m.n) P.mine = null;
+      const sv = tabAnswer.get(); if (sv && sv.n !== m.n) tabAnswer.set(null);
+      Object.assign(P, { ph: 'intro', n: m.n, shownQ: -1, q: null });
       showIntro(m.n, m.total, String(m.cat || ''));
       break;
-    case 'q':
-      if (!m.already && P.pend && P.pend.n !== m.n) P.pend = null;
-      Object.assign(P, { ph: 'question', n: m.n });
-      renderQuestion(m, m.text ? 'play' : 'pad', (c) => { if (P) { P.pend = { n: m.n, c, t: 0 }; sendAnswer(); } });
-      show('game');
-      break;
-    case 'ack': if (P.pend && P.pend.n === m.n) P.pend = null; break;
+    }
+    case 'q': playerQuestion(m); break;
+    case 'ack': if (P.mine && P.mine.n === m.n) P.mine.acked = true; break;
     case 'reveal':
-      Object.assign(P, { ph: 'reveal', n: m.n, pend: null });
-      if (!onScreen('game') || !$('#intro').classList.contains('hidden') || !$('#g-opts').children.length) {
-        renderQuestion({ n: m.n, total: m.total, cat: '', text: '', opts: null, left: 0, dur: 1 }, 'pad', () => {});
+      Object.assign(P, { ph: 'reveal', n: m.n, mine: null, q: null, shownQ: -1 });
+      tabAnswer.set(null);
+      if (!onScreen('game') || introShown() || !$('#g-opts').children.length) {
+        renderQuestion({ n: m.n, total: m.total, cat: '', text: '', opts: null, picked: null }, 'pad', { left: () => 0, dur: 0 }, () => {});
         show('game');
       }
       showReveal(m, P.id, false);
       break;
-    case 'end': P.ph = 'end'; showEnd(m, P.id, '', false); break;
+    case 'end': Object.assign(P, { ph: 'end', mine: null, q: null, shownQ: -1 }); tabAnswer.set(null); showEnd(m, P.id, '', false); break;
     case 'closed': toast('La partita è stata chiusa', 4000); leaveGame(); break;
     default: break;
   }
+}
+function playerQuestion(m) {
+  if (P.mine && P.mine.n !== m.n) P.mine = null;
+  const saved = tabAnswer.get(); // risposta data un attimo prima di ricaricare la pagina
+  if (!P.mine && saved && saved.code === P.code && saved.n === m.n && Number.isInteger(saved.c)) P.mine = { n: m.n, c: saved.c, ms: saved.ms, acked: false, sent: 0 };
+  // l'organizzatore non ha (più) la mia risposta, per esempio dopo aver ricaricato la pagina: la rimando
+  if (P.mine && m.mine === null) { P.mine.acked = false; P.mine.sent = 0; }
+  const same = P.shownQ === m.n && P.ph === 'question' && questionShown();
+  Object.assign(P, { ph: 'question', n: m.n, q: qClock(m) });
+  P.hostHold = m.hold || 0;
+  const picked = Number.isInteger(m.mine) ? m.mine : P.mine ? P.mine.c : null;
+  if (same) {
+    if (Number.isInteger(picked)) { if (!$('#g-opts .picked')) markPicked(picked); }
+    else if (qLeft() > 0) unlockOptions();
+    startCountdown(qLeft, m.dur, () => lockOptions('Tempo scaduto'));
+  } else {
+    renderQuestion({ n: m.n, total: m.total, cat: m.cat, text: m.text, opts: m.opts, picked }, m.text ? 'play' : 'pad',
+      { left: qLeft, dur: m.dur }, (c) => pickAnswer(m.n, c));
+    P.shownQ = m.n;
+    show('game');
+  }
+  sendAnswer();
+  updatePlayerHold();
 }
 function renderReadyBtn() { if (P) setReadyLabel($('#w-ready'), P.ready); }
 $('#w-ready').addEventListener('click', () => {
@@ -1056,18 +1464,18 @@ function renderWaitList(players) {
   });
 }
 
-/* ================================================================ ALLENAMENTO (da solo, senza rete) */
+/* ================================================================ 10. ALLENAMENTO (da solo, senza rete) */
 let T = null;
 function prepareTrain() {
-  $('#t-name').value = store.get('sq_name', '');
-  setSeg('t-level', store.get('sq_level', 'difficile'));
+  $('#t-name').value = store.get(KEY.name, '');
+  setSeg('t-level', store.get(KEY.level, 'difficile'));
   renderCats($('#t-cats'), segValue('t-level'));
   showBest();
 }
 $('#t-level').addEventListener('change', () => renderCats($('#t-cats'), segValue('t-level')));
 function showBest() {
-  const rec = store.get('sq_train', {})[cleanName($('#t-name').value).toLowerCase()];
-  $('#t-best').textContent = rec ? 'Il tuo record: ' + fmt(rec.best) + ' punti · ' + rec.games + ' allenamenti' : '';
+  const rec = store.get(KEY.train, {})[cleanName($('#t-name').value).toLowerCase()];
+  $('#t-best').textContent = rec ? 'Il tuo record: ' + fmt(rec.best) + ' punti · ' + plural(rec.games, 'allenamento', 'allenamenti') : '';
 }
 $('#t-name').addEventListener('input', showBest);
 $('#t-go').addEventListener('click', () => {
@@ -1076,38 +1484,39 @@ $('#t-go').addEventListener('click', () => {
   const cats = selectedCats($('#t-cats'));
   if (!cats.length) { toast('Scegli almeno un argomento'); return; }
   const level = segValue('t-level');
-  store.set('sq_name', name); store.set('sq_cats', cats); store.set('sq_level', level);
-  const used = store.get('sq_train_used', []);
+  store.set(KEY.name, name); store.set(KEY.cats, cats); store.set(KEY.level, level);
+  const used = store.get(KEY.trainUsed, []);
   const pick = pickQuestions(+segValue('t-n'), cats, used, level);
   if (!pick.list.length) { toast('Nessuna domanda con questi argomenti e questo livello'); return; }
-  store.set('sq_train_used', pick.reset ? pick.list.map((q) => q.id) : used.concat(pick.list.map((q) => q.id)));
-  T = { name, qs: pick.list, qi: -1, score: 0, correct: 0, time: +segValue('t-time') * 1000, phase: 'intro', timer: null, start: 0 };
+  store.set(KEY.trainUsed, pick.reset ? pick.list.map((q) => q.id) : used.concat(pick.list.map((q) => q.id)));
+  T = { name, qs: pick.list, qi: -1, score: 0, correct: 0, time: +segValue('t-time') * 1000, phase: 'intro', start: 0, t: new Timers() };
   document.body.classList.remove('tv');
   $('#g-score').textContent = '';
   keepAwake();
   trainNext();
 });
 function trainNext() {
-  clearTimeout(T.timer);
+  T.t.clearAll();
   T.qi++;
   if (T.qi >= T.qs.length) { trainEnd(); return; }
   T.phase = 'intro';
   const q = T.qs[T.qi];
   showIntro(T.qi, T.qs.length, catLabel(q.cat));
-  T.timer = setTimeout(() => trainBegin(q), INTRO_MS);
+  T.t.once('intro', INTRO_MS, () => trainBegin(q));
 }
 function trainBegin(q) {
   if (!T || T.phase !== 'intro') return;
   T.phase = 'q';
   T.start = performance.now();
-  renderQuestion({ n: T.qi, total: T.qs.length, cat: catName(q.cat), text: q.text, opts: q.opts, left: T.time, dur: T.time }, 'play', trainAnswer);
+  renderQuestion({ n: T.qi, total: T.qs.length, cat: catName(q.cat), text: q.text, opts: q.opts, picked: null }, 'play',
+    { left: () => (T ? T.time - (performance.now() - T.start) : 0), dur: T.time }, trainAnswer);
   hostCtl.classList.add('hidden');
   $('#g-score').textContent = fmt(T.score) + ' pt';
-  if (T.time) T.timer = setTimeout(() => trainAnswer(null), T.time + 200);
+  if (T.time) T.t.once('q', T.time + 200, () => trainAnswer(null));
 }
 function trainAnswer(c) {
   if (!T || T.phase !== 'q') return;
-  clearTimeout(T.timer);
+  T.t.clear('q');
   T.phase = 'reveal';
   const q = T.qs[T.qi];
   const ok = c === q.correct;
@@ -1119,19 +1528,23 @@ function trainAnswer(c) {
   $('#g-next').textContent = T.qi === T.qs.length - 1 ? 'Risultato ›' : 'Avanti ›';
 }
 function trainEnd() {
-  const all = store.get('sq_train', {});
+  const all = store.get(KEY.train, {});
   const k = T.name.toLowerCase();
   const rec = all[k] || { name: T.name, best: 0, games: 0, correct: 0, questions: 0 };
   const record = T.score > rec.best;
   Object.assign(rec, { name: T.name, best: Math.max(rec.best, T.score), games: rec.games + 1, correct: rec.correct + T.correct, questions: rec.questions + T.qs.length });
-  all[k] = rec; store.set('sq_train', all);
+  all[k] = rec; store.set(KEY.train, all);
   showEnd({ ranking: [{ id: 'me', name: T.name, score: T.score, correct: T.correct }], teams: null, total: T.qs.length }, 'me',
     (record ? 'Nuovo record personale! ' : 'Record: ' + fmt(rec.best) + ' pt. ') + T.correct + ' risposte esatte su ' + T.qs.length + '.', false);
   $('#g-pause').classList.remove('hidden');
   T = null;
 }
+function stopTraining() {
+  if (T) T.t.clearAll();
+  T = null; stopCountdown(); hideIntro(); show('home');
+}
 
-/* ================================================================ CLASSIFICHE */
+/* ================================================================ 11. CLASSIFICHE */
 function renderRanks() {
   const names = fillGroupSelect($('#r-group'), false);
   renderGroupTable(names.length ? $('#r-group').value : null);
@@ -1160,18 +1573,19 @@ function renderGroupTable(name) {
   if (!g.matches.length) mbox.appendChild(el('p', 'empty', '—'));
   g.matches.slice(0, 10).forEach((m) => {
     const d = el('div', 'match');
-    d.append(document.createTextNode(new Date(m.date).toLocaleDateString('it-IT', { day: 'numeric', month: 'short' }) + ' · ' + m.n + (m.n === 1 ? ' domanda · ' : ' domande · ') + m.people + (m.people === 1 ? ' giocatore · vince ' : ' giocatori · vince ')), el('b', null, m.winner));
+    d.append(document.createTextNode(new Date(m.date).toLocaleDateString('it-IT', { day: 'numeric', month: 'short' }) + ' · '
+      + plural(m.n, 'domanda', 'domande') + ' · ' + plural(m.people, 'giocatore', 'giocatori') + ' · vince '), el('b', null, m.winner));
     mbox.appendChild(d);
   });
 }
 function renderTrainTable() {
   const box = $('#r-train'); box.textContent = '';
-  const recs = Object.values(store.get('sq_train', {})).sort((a, b) => b.best - a.best);
+  const recs = Object.values(store.get(KEY.train, {})).sort((a, b) => b.best - a.best);
   if (!recs.length) { box.appendChild(el('p', 'empty', 'Nessun allenamento ancora.')); return; }
   box.appendChild(table(['Nome', 'Record', 'Allenamenti', '% esatte'], recs.map((r) => [r.name, fmt(r.best), String(r.games), pct(r.correct, r.questions)])));
 }
 $('#r-export').addEventListener('click', () => {
-  const data = { app: 'sfidaquiz', v: 1, groups: groups(), train: store.get('sq_train', {}) };
+  const data = { app: 'sfidaquiz', v: 1, groups: groups(), train: store.get(KEY.train, {}) };
   const a = el('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }));
   a.download = 'quiz-by-ebriel-classifiche.json';
   document.body.appendChild(a); a.click(); a.remove();
@@ -1192,7 +1606,7 @@ $('#r-file').addEventListener('change', async (e) => {
       }
     });
     saveGroups(mine);
-    if (data.train && typeof data.train === 'object') store.set('sq_train', Object.assign(store.get('sq_train', {}), data.train));
+    if (data.train && typeof data.train === 'object') store.set(KEY.train, Object.assign(store.get(KEY.train, {}), data.train));
     toast('Classifiche caricate');
     renderRanks();
   } catch (err) { toast('File non valido'); }
@@ -1203,18 +1617,26 @@ $('#r-delete').addEventListener('click', () => {
   const g = groups(); delete g[name]; saveGroups(g); renderRanks();
 });
 
-/* ================================================================ avvio */
+/* ================================================================ 12. avvio */
 (function init() {
   $('#qcount').textContent = ALL.length + ' domande in ' + Object.keys(CATEGORIE).length + ' categorie';
   const code = new URLSearchParams(location.search).get('p');
+  const mark = tabMark.get();
+  const hs = store.get(KEY.host, null);
+  const sj = store.get(KEY.join, null);
   if (code) {
     $('#j-code').value = code.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
     go('join');
     history.replaceState(null, '', location.pathname + (SRV ? '?srv=' + SRV.host + ':' + SRV.port : ''));
+  } else if (validSnapshot(hs) && mark === 'host:' + hs.code && restoreHost(hs)) {
+    // questa scheda stava ospitando la partita ed è stata ricaricata: riapro la sala da sola
+  } else if (sj && mark === 'player:' + sj.code && Date.now() - (+sj.at || 0) < KEEP_MS && validCode(sj.code) && cleanName(sj.name)) {
+    joinGame(sj.code, cleanName(sj.name), true); // giocatore che ha ricaricato la pagina: rientro da solo
   } else {
     show('home');
+    offerResume();
   }
-  window.addEventListener('beforeunload', (e) => { if (H && H.phase !== 'lobby') { e.preventDefault(); e.returnValue = ''; } });
+  window.addEventListener('beforeunload', (e) => { if (H && H.phase !== 'lobby' && H.phase !== 'end') { e.preventDefault(); e.returnValue = ''; } });
   // una versione precedente installava una cache offline: la rimuovo da chi l'aveva
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.getRegistrations().then((rs) => rs.forEach((r) => r.unregister())).catch(() => {});
