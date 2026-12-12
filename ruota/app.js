@@ -798,13 +798,16 @@ function loadPhrases(done) { loadScript('frasi.js', FRASI_OK, (ok) => { if (ok) 
 
 function prepareCreate() {
   const o = store.get(KEY.opts, {});
-  setSeg('c-screen', o.screen || 'tv'); setSeg('c-rounds', String(o.rounds || 4)); setSeg('c-rapida', o.rapida === 0 ? '0' : '1'); setSeg('c-special', o.special === 0 ? '0' : '1'); setSeg('c-triplete', o.triplete === 0 ? '0' : '1');
+  setSeg('c-screen', o.dev === devType() && o.screen ? o.screen : (devType() === 'phone' ? 'play' : 'tv')); setSeg('c-rounds', String(o.rounds || 4)); setSeg('c-rapida', o.rapida === 0 ? '0' : '1'); setSeg('c-special', o.special === 0 ? '0' : '1'); setSeg('c-triplete', o.triplete === 0 ? '0' : '1');
   $('#c-name').value = store.get(KEY.name, '');
   updateScreenHint();
   loadPhrases();
 }
+// telefono o tablet in mano (schermo touch e piccolo) oppure PC/TV
+function devType() { try { return matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 820 ? 'phone' : 'big'; } catch (e) { return 'big'; } }
 function updateScreenHint() {
   const tv = segValue('c-screen') === 'tv';
+  if (tv && devType() === 'phone') { $('#c-namewrap').classList.add('hidden'); $('#c-screenhint').textContent = 'Attenzione: questo telefono farà solo da schermo (ad esempio collegato o duplicato sulla TV) e non potrai giocarci. Se vuoi giocare anche tu, scegli «Gioco anch\'io da qui».'; return; }
   $('#c-namewrap').classList.toggle('hidden', tv);
   $('#c-screenhint').textContent = tv ? 'Qui si vedono tabellone e ruota in grande; si gioca dai telefoni.' : 'Giochi da questo dispositivo insieme agli altri: tabellone e ruota si vedono su ogni telefono.';
 }
@@ -815,7 +818,7 @@ $('#c-open').addEventListener('click', () => {
   if (!tv && !name) { toast('Scrivi il tuo nome'); return; }
   if (!FRASI_OK()) { toast('Un attimo: sto caricando le frasi…'); loadPhrases((ok) => { if (!ok) toast('Non riesco a caricare le frasi: controlla la connessione', 4000); }); return; }
   const settings = { tv, rounds: +segValue('c-rounds'), rapida: segValue('c-rapida') === '1', special: segValue('c-special') === '1', triplete: segValue('c-triplete') === '1', hostName: name };
-  store.set(KEY.opts, { screen: tv ? 'tv' : 'play', rounds: settings.rounds, rapida: settings.rapida ? 1 : 0, special: settings.special ? 1 : 0, triplete: settings.triplete ? 1 : 0 });
+  store.set(KEY.opts, { dev: devType(), screen: tv ? 'tv' : 'play', rounds: settings.rounds, rapida: settings.rapida ? 1 : 0, special: settings.special ? 1 : 0, triplete: settings.triplete ? 1 : 0 });
   if (name) store.set(KEY.name, name);
   openRoom(settings);
 });
@@ -1302,6 +1305,8 @@ function onHostMsg(conn, msg) {
 }
 function hostJoin(conn, msg) {
   const id = String(msg.id || '').slice(0, 40) || randId();
+  // stesso telefono (o PC) di chi ha creato la sala, da un'altra scheda: la sala finirebbe in secondo piano e si bloccherebbe
+  if (id === myPid()) { try { conn.send({ t: 'same', tv: !!H.settings.tv }); } catch (e) { /* ignorato */ } setTimeout(() => { try { conn.close(); } catch (e) { /* già chiusa */ } }, 800); return; }
   let p = H.players.get(id);
   const isNew = !p;
   if (p) {
@@ -1392,7 +1397,7 @@ function checkNetLost() {
 function checkAllReady() {
   if (!H || H.S.phase !== 'lobby') return;
   const act = Array.from(H.players.values()).filter(isLive);
-  const ok = !H.hold && act.length >= (H.settings.tv ? 1 : 2) && act.every((p) => p.ready);
+  const ok = !H.hold && document.visibilityState !== 'hidden' && act.length >= (H.settings.tv ? 1 : 2) && act.every((p) => p.ready);
   if (ok && !H.readyLeft) { H.readyLeft = READY_S; readyTick(); } else if (!ok && H.readyLeft) { H.t.clear('ready'); H.readyLeft = 0; H.S.cd = 0; }
 }
 function readyTick() {
@@ -1447,10 +1452,13 @@ function holdGame(reason, wait) {
 }
 function hostAway() {
   if (!H || H.S.phase === 'end') return;
+  // in sala d'attesa non c'è niente da fermare: i giocatori restano dentro e chattano; non si parte finché non torna
+  if (H.S.phase === 'lobby') { checkAllReady(); return; }
   if (!H.hold || H.hold.reason !== 'away') holdGame('away');
   H.t.clear('hold');
 }
 function hostBack() {
+  if (H && !H.hold && H.S.phase === 'lobby' && document.visibilityState === 'visible') { if (!H.peer || H.peer.destroyed) startPeer(H.code); else retrySignal(H.peer); keepAwake(); checkAllReady(); return; }
   if (!H || !H.hold || H.hold.reason !== 'away' || document.visibilityState !== 'visible') return;
   H.hold.reason = 'back'; H.hold.backAt = Date.now();
   if (!H.peer || H.peer.destroyed) startPeer(H.code); else retrySignal(H.peer);
@@ -1725,7 +1733,8 @@ const HOLD_TEXT = {
 function updatePlayerHold() {
   if (!P || P.left || !P.ever) { if (!H) setHold(null); return; }
   const quiet = Date.now() - P.lastMsg;
-  const r = P.hostHold || ((quiet > QUIET_MS || (!connOpen() && quiet > 2500)) ? 'lost' : null);
+  const lost = quiet > QUIET_MS || (!connOpen() && quiet > 2500);
+  const r = lost ? 'lost' : P.hostHold || null; // se l'organizzatore tace, lo dico (anche se prima aveva messo in pausa)
   if (!r || onScreen('end')) { setHold(null); return; }
   const inGame = onScreen('game');
   const text = HOLD_TEXT[r === 'away' && onScreen('wait') ? 'lobby' : r] || HOLD_TEXT.away;
@@ -1765,6 +1774,12 @@ function onPlayerMsg(m) {
     case 'hold': setHostHold(m.r || 'away'); break;
     case 'resume': setHostHold(0); break;
     case 'who': if (connOpen()) P.conn.send({ t: 'join', id: P.id, name: P.name }); break;
+    case 'same':
+      leaveGame(true); show('join');
+      $('#j-status').textContent = m.tv
+        ? 'Questa sala è aperta come TV in un\'altra scheda di questo stesso dispositivo: se entri anche da qui, la sala resta in secondo piano e si blocca. Per giocare da questo telefono chiudi l\'altra scheda e crea la partita scegliendo «Gioco anch\'io da qui».'
+        : 'Hai creato tu questa partita in un\'altra scheda di questo dispositivo: torna a quella scheda per giocare.';
+      break;
     case 'full': leaveGame(true); show('join'); $('#j-status').textContent = 'La partita è al completo (' + MAX_PLAYERS + ' giocatori).'; break;
     case 'welcome':
       P.id = m.id; P.name = m.name; V.me = m.id;

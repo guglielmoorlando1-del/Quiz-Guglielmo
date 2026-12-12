@@ -788,6 +788,8 @@ function onHostMsg(conn, msg) {
 }
 function hostJoin(conn, msg) {
   const id = String(msg.id || '').slice(0, 40) || randId();
+  // stesso dispositivo di chi ha creato la partita, da un'altra scheda: la sala andrebbe in secondo piano e si fermerebbe
+  if (id === myPid()) { try { conn.send({ t: 'same' }); } catch (e) { /* ignorato */ } setTimeout(() => { try { conn.close(); } catch (e) { /* già chiusa */ } }, 800); return; }
   let p = H.players.get(id);
   const isNew = !p;
   if (p) {
@@ -1529,6 +1531,10 @@ function onPlayerMsg(m) {
     case 'hold': setHostHold(m.r || 'away'); break;
     case 'resume': setHostHold(0); break;
     case 'who': if (connOpen()) P.conn.send(joinMsg()); break;
+    case 'same':
+      leaveGame(true); show('join');
+      $('#j-status').textContent = 'Hai creato tu questa partita in un\'altra scheda di questo dispositivo: torna a quella scheda per giocare (se entri anche da qui, la partita si blocca).';
+      break;
     case 'full':
       leaveGame(true); show('join');
       $('#j-status').textContent = 'La partita è al completo (' + MAX_PLAYERS + ' giocatori).';

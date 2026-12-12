@@ -451,3 +451,9 @@ body.tv .bub { font-size: 22px; padding: 10px 16px; }
 /* Rapida e Triplete: la ruota non serve, il tabellone prende tutto lo spazio */
 #s-game.fast .wheelbox { display: none !important; }
 @media (min-width: 900px) { #s-game.fast .boardwrap { flex: 1; max-width: 1250px; margin: 0 auto; } }
+
+/* avviso in fondo allo schermo (sala d'attesa): compatto, non copre i pulsanti */
+.hold.banner .holdbox { flex-direction: row; align-items: center; gap: 12px; padding: 10px 14px; text-align: left; }
+.hold.banner .holdico { flex: none; } .hold.banner .holdico i { width: 6px; height: 18px; }
+.hold.banner h3 { font-size: 16px; } .hold.banner p { font-size: 13px; }
+#s-wait { padding-bottom: 110px; }
