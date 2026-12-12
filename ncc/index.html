@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1630">
+<meta name="description" content="Nomi, cose, città in compagnia: ognuno scrive dal proprio telefono, la TV fa da tabellone.">
+<title>Nomi Cose Città by Ebriel</title>
+<meta property="og:type" content="website">
+<meta property="og:locale" content="it_IT">
+<meta property="og:title" content="Nomi Cose Città by Ebriel">
+<meta property="og:description" content="Esce la lettera, scrivi più veloce degli altri e grida STOP! Entra con il codice della partita.">
+<meta property="og:image" content="icona-512.png">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icona.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icona-180.png">
+<link rel="preconnect" href="https://0.peerjs.com" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+
+  <!-- HOME -->
+  <section class="screen" id="s-home">
+    <div class="brand">
+      <div class="logo" aria-hidden="true"><span>N</span><span>C</span><span>C</span></div>
+      <h1>Nomi Cose Città</h1>
+      <p class="by">by Ebriel</p>
+      <p class="tag">Esce la lettera, scrivi più veloce di tutti e grida STOP!</p>
+    </div>
+    <div class="menu">
+      <button class="big primary" data-go="create">Crea partita</button>
+      <button class="big" data-go="join">Entra in una partita</button>
+    </div>
+    <details class="howto">
+      <summary>Come si gioca</summary>
+      <ol>
+        <li>Chi organizza tocca <b>Crea partita</b>: dal telefono (gioca anche lui) o dalla <b>TV/PC</b>, che fa da tabellone.</li>
+        <li>Gli altri aprono questo sito sul telefono, toccano <b>Entra in una partita</b> e scrivono il codice (o inquadrano il QR).</li>
+        <li>A ogni turno esce una <b>lettera</b>: scrivi una parola per ogni categoria che inizi con quella lettera.</li>
+        <li>Chi completa tutto può premere <b>STOP</b>: agli altri restano 10 secondi.</li>
+        <li>Poi si controllano le risposte: tocca <b>✗</b> sulle parole sbagliate degli altri. Se la boccia più della metà, non vale.</li>
+        <li><b>10 punti</b> per una parola che hai solo tu, <b>5</b> se l'ha scritta anche qualcun altro, <b>20</b> se sei l'unico ad aver scritto qualcosa in quella categoria.</li>
+      </ol>
+    </details>
+    <div id="h-resume" class="resume hidden">
+      <p>Hai lasciato aperta la partita <b id="h-rcode"></b></p>
+      <div class="row center"><button class="small" id="h-rgo">Riprendila</button><button class="small ghost" id="h-rno">Chiudila</button></div>
+    </div>
+    <p class="foot">Gioco gratuito per giocare in compagnia</p>
+  </section>
+
+  <!-- CREA PARTITA -->
+  <section class="screen" id="s-create">
+    <header class="bar"><button class="back" data-go="home" aria-label="Indietro">‹</button><h2>Nuova partita</h2></header>
+    <div class="form">
+      <span class="lbl" id="c-screen-l">Questo dispositivo</span>
+      <div class="seg" id="c-screen" role="group" aria-labelledby="c-screen-l">
+        <button data-v="play" aria-pressed="false">Gioco anch'io da qui</button><button data-v="tv" aria-pressed="false">È la TV / il PC</button>
+      </div>
+      <p class="hint" id="c-screenhint"></p>
+      <div id="c-namewrap" class="field">
+        <label class="lbl" for="c-name">Il tuo nome</label>
+        <input id="c-name" maxlength="14" placeholder="Come ti chiami?" autocomplete="off">
+      </div>
+      <span class="lbl" id="c-cats-l">Categorie <small id="c-catn"></small></span>
+      <div class="chips" id="c-cats" role="group" aria-labelledby="c-cats-l"></div>
+      <div class="row addcat"><input id="c-newcat" maxlength="22" placeholder="Aggiungi una categoria tua…" autocomplete="off"><button class="small" id="c-addcat" type="button">Aggiungi</button></div>
+      <span class="lbl" id="c-rounds-l">Turni (lettere)</span>
+      <div class="seg" id="c-rounds" role="group" aria-labelledby="c-rounds-l">
+        <button data-v="3" aria-pressed="false">3</button><button data-v="5" aria-pressed="false">5</button><button data-v="8" aria-pressed="false">8</button><button data-v="10" aria-pressed="false">10</button><button data-v="15" aria-pressed="false">15</button>
+      </div>
+      <span class="lbl" id="c-time-l">Tempo massimo per turno</span>
+      <div class="seg" id="c-time" role="group" aria-labelledby="c-time-l">
+        <button data-v="60" aria-pressed="false">1 min</button><button data-v="90" aria-pressed="false">1:30</button><button data-v="120" aria-pressed="false">2 min</button><button data-v="180" aria-pressed="false">3 min</button>
+      </div>
+      <p class="hint">Chi finisce prima può premere STOP: agli altri restano 10 secondi.</p>
+      <span class="lbl" id="c-hard-l">Lettere difficili (H, Q, Z)</span>
+      <div class="seg" id="c-hard" role="group" aria-labelledby="c-hard-l">
+        <button data-v="0" aria-pressed="false">Escludi</button><button data-v="1" aria-pressed="false">Includi</button>
+      </div>
+      <button class="big primary" id="c-open">Apri la sala</button>
+    </div>
+  </section>
+
+  <!-- SALA (chi organizza) -->
+  <section class="screen" id="s-lobby">
+    <div class="lobbywrap">
+      <div class="joinbox">
+        <p class="lbl">Entra con il telefono</p>
+        <p class="site" id="l-site"></p>
+        <div class="code" id="l-code" aria-label="Codice partita">····</div>
+        <div class="qr" id="l-qr"></div>
+        <p class="status" id="l-status">Collegamento in corso…</p>
+        <div class="row center wrap">
+          <button class="small" id="l-share">Condividi link</button>
+          <button class="small ghost" id="l-full">Schermo intero</button>
+        </div>
+      </div>
+      <div class="lobbyside">
+        <h2 id="l-count">Nessun giocatore</h2>
+        <div class="plist" id="l-list"></div>
+        <p class="hint" id="l-cats"></p>
+        <p class="readyinfo" id="l-ready"></p>
+        <button class="big ready hidden" id="l-me-ready" aria-pressed="false"></button>
+        <div class="chat" id="l-chat">
+          <div class="chatlog" aria-live="polite"></div>
+          <form class="chatin" autocomplete="off"><input maxlength="200" placeholder="Scrivi un messaggio…" aria-label="Messaggio"><button type="submit" aria-label="Invia">➤</button></form>
+          <div class="quick"><button type="button">👋</button><button type="button">😂</button><button type="button">👏</button><button type="button">🔥</button><button type="button">😱</button><button type="button">🍀</button><button type="button">Forza!</button></div>
+        </div>
+        <button class="big primary" id="l-start" disabled>Inizia la partita</button>
+        <button class="small danger" id="l-close">Chiudi sala</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ENTRA -->
+  <section class="screen" id="s-join">
+    <header class="bar"><button class="back" data-go="home" aria-label="Indietro">‹</button><h2>Entra in una partita</h2></header>
+    <div class="form">
+      <label class="lbl" for="j-code">Codice partita</label>
+      <input id="j-code" class="codein" maxlength="4" autocomplete="off" autocapitalize="characters" inputmode="text" placeholder="····">
+      <label class="lbl" for="j-name">Il tuo nome</label>
+      <input id="j-name" maxlength="14" placeholder="Come ti chiami?" autocomplete="off">
+      <button class="big primary" id="j-go">Entra</button>
+      <p class="status" id="j-status" role="status"></p>
+    </div>
+  </section>
+
+  <!-- ATTESA (giocatore) -->
+  <section class="screen" id="s-wait">
+    <div class="waitbox">
+      <h2 id="w-hello">Sei dentro!</h2>
+      <p class="hint">La partita parte quando tutti sono pronti o quando chi l'ha creata la avvia.</p>
+      <p class="hint" id="w-cats"></p>
+      <button class="big ready" id="w-ready" aria-pressed="false"></button>
+      <p class="readyinfo" id="w-readyinfo"></p>
+      <div class="plist" id="w-list"></div>
+      <div class="chat" id="w-chat">
+        <div class="chatlog" aria-live="polite"></div>
+        <form class="chatin" autocomplete="off"><input maxlength="200" placeholder="Scrivi un messaggio…" aria-label="Messaggio"><button type="submit" aria-label="Invia">➤</button></form>
+        <div class="quick"><button type="button">👋</button><button type="button">😂</button><button type="button">👏</button><button type="button">🔥</button><button type="button">😱</button><button type="button">🍀</button><button type="button">Forza!</button></div>
+      </div>
+      <button class="small ghost" id="w-leave">Esci</button>
+    </div>
+  </section>
+
+  <!-- PARTITA -->
+  <section class="screen" id="s-game">
+    <header class="gbar">
+      <span id="g-round" class="pill"></span>
+      <span class="gletter" id="g-letter" aria-label="Lettera del turno"></span>
+      <button id="g-chatbtn" class="quit chatbtn" aria-label="Chat">💬<span id="g-chatn" class="badge hidden"></span></button>
+      <button id="g-quit" class="quit" aria-label="Esci">✕</button>
+    </header>
+    <div class="msgrow"><div id="g-msg" class="msg" role="status" aria-live="polite"></div><div id="g-timer" class="tbar hidden"><i></i></div></div>
+
+    <!-- estrazione della lettera -->
+    <div id="v-letter" class="view hidden">
+      <p class="vk" id="lt-k"></p>
+      <div class="bigletter" id="lt-l">?</div>
+      <p class="hint" id="lt-c"></p>
+    </div>
+
+    <!-- scrittura -->
+    <div id="v-write" class="view hidden">
+      <div id="w-stopbar" class="stopbar hidden"></div>
+      <form id="w-form" class="answers" autocomplete="off" onsubmit="return false"></form>
+      <div class="ctl"><button class="act stop" id="b-stop" type="button" disabled>STOP!</button><p class="hint center" id="b-stop-h"></p></div>
+    </div>
+
+    <!-- tabellone per la TV durante la scrittura -->
+    <div id="v-board" class="view hidden">
+      <div class="tvletter"><span id="tv-l"></span></div>
+      <div class="prog" id="tv-prog"></div>
+    </div>
+
+    <!-- controllo delle risposte -->
+    <div id="v-review" class="view hidden">
+      <p class="hint center" id="rv-h"></p>
+      <div id="rv-list" class="rvlist"></div>
+      <div class="ctl"><button class="act" id="b-done" type="button">Ho finito di controllare</button></div>
+    </div>
+
+    <!-- punteggi del turno -->
+    <div id="v-score" class="view hidden">
+      <h2 id="sc-t" class="center"></h2>
+      <div id="sc-mine" class="scmine"></div>
+      <div id="sc-list" class="rlist"></div>
+      <div class="ctl"><button class="big primary hidden" id="b-next" type="button">Prossima lettera</button></div>
+    </div>
+
+    <div id="g-chatbox" class="drawer hidden" role="dialog" aria-label="Chat della partita">
+      <div class="drawerhead"><b>Chat</b><button type="button" class="quit" id="g-chatclose" aria-label="Chiudi la chat">✕</button></div>
+      <div class="chat" id="g-chat">
+        <div class="chatlog" aria-live="polite"></div>
+        <form class="chatin" autocomplete="off"><input maxlength="200" placeholder="Scrivi un messaggio…" aria-label="Messaggio"><button type="submit" aria-label="Invia">➤</button></form>
+        <div class="quick"><button type="button">👋</button><button type="button">😂</button><button type="button">👏</button><button type="button">🔥</button><button type="button">😱</button><button type="button">🍀</button><button type="button">Forza!</button></div>
+      </div>
+    </div>
+    <div id="bubbles" class="bubbles" aria-live="polite"></div>
+    <div id="splash" class="splash hidden" aria-hidden="true"></div>
+  </section>
+
+  <!-- FINE -->
+  <section class="screen" id="s-end">
+    <div class="endbox">
+      <h2 id="e-title">Classifica finale</h2>
+      <div id="e-podium" class="podium"></div>
+      <div id="e-list" class="rlist"></div>
+      <div class="menu">
+        <button class="big primary hidden" id="e-again">Nuova partita con gli stessi giocatori</button>
+        <p class="hint hidden" id="e-wait">Se chi ha creato la partita ne avvia un'altra, entri in automatico.</p>
+        <button class="big ghost" id="e-home">Esci</button>
+      </div>
+    </div>
+  </section>
+
+  <div id="hold" class="hold hidden" role="status" aria-live="polite">
+    <div class="holdbox">
+      <div class="holdico" aria-hidden="true"><i></i><i></i></div>
+      <div><h3 id="hold-t"></h3><p id="hold-p"></p></div>
+      <div class="row center"><button class="small" id="hold-go">Riprendi ora</button><button class="small ghost" id="hold-exit">Esci dalla partita</button></div>
+    </div>
+  </div>
+  <div id="toast" class="toast hidden" role="status"></div>
+</div>
+
+<script src="lib/peerjs.min.js" defer></script>
+<script src="app.js" defer></script>
+</body>
+</html>
