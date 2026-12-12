@@ -193,8 +193,8 @@ const WHY = { vuota: 'vuota', lettera: 'non inizia con', corta: 'troppo corta' }
 function cleanAns(s) { return clean(s, 40); }
 
 /* ================================================================ 4. vista (uguale per organizzatore e giocatori) */
-let V = { s: null, me: null, tv: false, host: false, msgId: '', tf: 0, formKey: '', rollKey: '', rollT: 0, finalSent: '' };
-function viewReset() { clearInterval(V.rollT); V = Object.assign(V, { s: null, msgId: '', formKey: '', rollKey: '', finalSent: '' }); }
+let V = { s: null, me: null, tv: false, host: false, msgId: '', tf: 0, formKey: '', rollKey: '', rollT: 0, finalSent: '', rvKey: '', rv: {} };
+function viewReset() { clearInterval(V.rollT); V = Object.assign(V, { s: null, msgId: '', formKey: '', rollKey: '', finalSent: '', rvKey: '', rv: {} }); }
 function meIn(s) { return s.players.find((p) => p.id === V.me) || null; }
 function nameOf(s, id) { const p = s.players.find((x) => x.id === id); return p ? p.name : '?'; }
 function pts(n) { return n + (n === 1 ? ' punto' : ' punti'); }
@@ -358,82 +358,108 @@ function renderBoard(s) {
 }
 
 /* --- controllo delle risposte: si vede tutto e si bocciano le parole sbagliate --- */
+// una parola non vale se la boccia più della metà di chi può votarla: gli altri giocatori del turno ancora collegati
+// (più chi l'ha già votata e poi è uscito, così il suo voto non pesa più di quello degli altri)
 function judge(s, pid, cat) {
   const txt = (s.ans[pid] || {})[cat] || '';
   const why = s.auto[pid] ? s.auto[pid][cat] : autoCheck(txt, s.letter);
-  const votes = ((s.votes[pid] || {})[cat] || []).length;
-  const voters = s.players.filter((p) => p.on && p.id !== pid && s.ans[p.id]).length;
-  return { txt, why, votes, voters, bad: !!why || (voters > 0 && votes * 2 > voters) };
+  const list = (s.votes[pid] || {})[cat] || [];
+  const live = new Set(s.players.filter((p) => p.on).map((p) => p.id));
+  const voters = Object.keys(s.ans).filter((id) => id !== pid && (live.has(id) || list.includes(id))).length;
+  return { txt, why, votes: list.length, voters, bad: !!why || (voters > 0 && list.length * 2 > voters) };
 }
+function roundKey(s) { return s.game + ':' + s.ri; }
+const vk = (pid, cat) => JSON.stringify([pid, cat]);
 function renderReview(s, me) {
   const box = $('#rv-list');
   const canVote = !!me && !!s.ans[V.me];
-  const done = s.done.includes(V.me) || (V.me && P && P.doneR === s.ri);
-  $('#rv-h').textContent = canVote ? (done ? 'Aspetto gli altri (' + s.done.length + ' su ' + s.players.filter((p) => p.on && s.ans[p.id]).length + ')…' : 'Tocca ✗ sulle parole sbagliate degli altri. Una parola non vale se la boccia più della metà.') : 'I giocatori controllano le risposte…';
-  box.textContent = '';
+  const done = s.done.includes(V.me) || (!!P && P.doneR === roundKey(s));
+  const expect = Object.keys(s.ans).filter((id) => s.players.some((p) => p.id === id && p.on)).length;
+  $('#rv-h').textContent = canVote ? (done ? 'Aspetto gli altri (' + s.done.length + ' su ' + expect + ')…' : 'Tocca ✗ sulle parole sbagliate degli altri. Una parola non vale se la boccia più della metà.') : 'I giocatori controllano le risposte…';
   const ids = Object.keys(s.ans);
+  // la tabella si costruisce una volta per turno; poi si aggiornano solo voti e segni, così un tocco non va mai perso
+  const key = roundKey(s) + '|' + ids.join(',') + '|' + (canVote ? 1 : 0) + '|' + s.cats.join(',');
+  if (V.rvKey !== key) {
+    V.rvKey = key; V.rv = {};
+    box.textContent = '';
+    s.cats.forEach((cat) => {
+      const card = el('div', 'rvcard'); card.appendChild(el('h3', null, cat));
+      ids.forEach((pid) => {
+        const j = judge(s, pid, cat);
+        const row = el('div', 'rvrow' + (pid === V.me ? ' me' : ''));
+        const tag = el('span', 'rvtag');
+        row.append(el('span', 'rvn', nameOf(s, pid)), el('span', 'rvt', j.txt || '—'), tag);
+        const r = { row, tag, btn: null, cnt: null };
+        if (canVote && pid !== V.me && !j.why) {
+          const b = el('button', 'vote'); b.type = 'button'; b.setAttribute('aria-label', 'Boccia ' + j.txt);
+          b.addEventListener('click', () => { const cur = V.s; if (cur && cur.phase === 'review') castVote(pid, cat, !myVote(cur, pid, cat)); });
+          row.appendChild(b); r.btn = b;
+        } else { r.cnt = el('span', 'vcount'); row.appendChild(r.cnt); }
+        V.rv[vk(pid, cat)] = r;
+        card.appendChild(row);
+      });
+      box.appendChild(card);
+    });
+  }
   s.cats.forEach((cat) => {
-    const card = el('div', 'rvcard'); card.appendChild(el('h3', null, cat));
     const keys = {};
     ids.forEach((pid) => { const j = judge(s, pid, cat); if (!j.why) keys[wordKey(j.txt)] = (keys[wordKey(j.txt)] || 0) + 1; });
     ids.forEach((pid) => {
+      const r = V.rv[vk(pid, cat)]; if (!r) return;
       const j = judge(s, pid, cat);
-      const row = el('div', 'rvrow' + (j.bad ? ' bad' : '') + (pid === V.me ? ' me' : ''));
-      row.append(el('span', 'rvn', nameOf(s, pid)), el('span', 'rvt', j.txt || '—'));
-      const tag = el('span', 'rvtag');
-      if (j.why) tag.textContent = j.why === 'lettera' ? 'non inizia con ' + s.letter : WHY[j.why];
-      else if (keys[wordKey(j.txt)] > 1) tag.textContent = 'uguale ad altri';
-      row.appendChild(tag);
-      if (canVote && pid !== V.me && !j.why) {
+      r.row.classList.toggle('bad', j.bad);
+      r.tag.textContent = j.why ? (j.why === 'lettera' ? 'non inizia con ' + s.letter : WHY[j.why]) : keys[wordKey(j.txt)] > 1 ? 'uguale ad altri' : '';
+      if (r.btn) {
         const mine = myVote(s, pid, cat);
-        const b = el('button', 'vote' + (mine ? ' on' : ''), '✗' + (j.votes ? ' ' + j.votes : ''));
-        b.type = 'button'; b.setAttribute('aria-pressed', mine ? 'true' : 'false'); b.setAttribute('aria-label', 'Boccia ' + j.txt);
-        b.disabled = !!done;
-        b.addEventListener('click', () => castVote(pid, cat, !mine));
-        row.appendChild(b);
-      } else if (j.votes) row.appendChild(el('span', 'vcount', '✗ ' + j.votes));
-      card.appendChild(row);
+        r.btn.className = 'vote' + (mine ? ' on' : '');
+        r.btn.textContent = '✗' + (j.votes ? ' ' + j.votes : '');
+        r.btn.setAttribute('aria-pressed', mine ? 'true' : 'false');
+        r.btn.disabled = done;
+      } else r.cnt.textContent = j.votes ? '✗ ' + j.votes : '';
     });
-    box.appendChild(card);
   });
   const b = $('#b-done');
   b.classList.toggle('hidden', !canVote);
-  b.disabled = !!done; b.textContent = done ? 'Fatto ✓' : 'Ho finito di controllare';
+  b.disabled = done; b.textContent = done ? 'Fatto ✓' : 'Ho finito di controllare';
 }
+// i miei voti di questo turno (anche quelli non ancora confermati da chi organizza)
+function myVotes(s) { return P && P.votes && P.votes.k === roundKey(s) ? P.votes.m : {}; }
 function myVote(s, pid, cat) {
-  if (P && P.votes && P.votes[s.ri] && P.votes[s.ri][pid + '|' + cat] !== undefined) return P.votes[s.ri][pid + '|' + cat];
+  const m = myVotes(s);
+  if (m[vk(pid, cat)] !== undefined) return m[vk(pid, cat)];
   return ((s.votes[pid] || {})[cat] || []).includes(V.me);
 }
 function castVote(pid, cat, on) {
   const s = V.s; if (!s) return;
-  if (H) { hostVote(H.players.get('host'), { r: s.ri, pid, cat, on }); return; }
+  const m = { g: s.game, r: s.ri, pid, cat, on };
+  if (H) { hostVote(H.players.get('host'), m); return; }
   if (!P) return;
-  P.votes = P.votes || {}; P.votes[s.ri] = P.votes[s.ri] || {};
-  P.votes[s.ri][pid + '|' + cat] = on;
-  try { if (connOpen()) P.conn.send({ t: 'vote', m: { r: s.ri, pid, cat, on } }); } catch (e) { /* lo rimando */ }
+  if (!P.votes || P.votes.k !== roundKey(s)) P.votes = { k: roundKey(s), m: {} };
+  P.votes.m[vk(pid, cat)] = on;
+  try { if (connOpen()) P.conn.send({ t: 'vote', m }); } catch (e) { /* lo rimando */ }
   renderReview(s, meIn(s));
 }
 $('#b-done').addEventListener('click', () => {
   const s = V.s; if (!s || s.phase !== 'review') return;
-  if (H) { hostDone(H.players.get('host'), { r: s.ri }); return; }
+  if (H) { hostDone(H.players.get('host'), { g: s.game, r: s.ri }); return; }
   if (!P) return;
-  P.doneR = s.ri;
-  try { if (connOpen()) P.conn.send({ t: 'done', m: { r: s.ri } }); } catch (e) { /* lo rimando */ }
+  P.doneR = roundKey(s);
+  try { if (connOpen()) P.conn.send({ t: 'done', m: { g: s.game, r: s.ri } }); } catch (e) { /* lo rimando */ }
   renderReview(s, meIn(s));
 });
-// il telefono rimanda voti e "fatto" che lo stato non mostra ancora (messaggi persi per strada)
+// il telefono rimanda risposte finali, voti e "fatto" che lo stato non mostra ancora (messaggi persi per strada)
 function reconcile(s) {
   if (!P || !connOpen() || Date.now() - (P.recAt || 0) < 1500) return;
   if (s.phase === 'collect' && meIn(s) && !s.fin.includes(V.me)) { P.recAt = Date.now(); sendDraft(true); return; }
   if (s.phase !== 'review') return;
   P.recAt = Date.now();
-  const mine = (P.votes || {})[s.ri] || {};
+  const mine = myVotes(s);
   Object.keys(mine).forEach((k) => {
-    const [pid, cat] = k.split('|');
+    const [pid, cat] = JSON.parse(k);
     const has = ((s.votes[pid] || {})[cat] || []).includes(V.me);
-    if (has !== mine[k]) { try { P.conn.send({ t: 'vote', m: { r: s.ri, pid, cat, on: mine[k] } }); } catch (e) { /* riprovo */ } }
+    if (has !== mine[k]) { try { P.conn.send({ t: 'vote', m: { g: s.game, r: s.ri, pid, cat, on: mine[k] } }); } catch (e) { /* riprovo */ } }
   });
-  if (P.doneR === s.ri && !s.done.includes(V.me)) { try { P.conn.send({ t: 'done', m: { r: s.ri } }); } catch (e) { /* riprovo */ } }
+  if (P.doneR === roundKey(s) && !s.done.includes(V.me)) { try { P.conn.send({ t: 'done', m: { g: s.game, r: s.ri } }); } catch (e) { /* riprovo */ } }
 }
 
 /* --- punteggi del turno --- */
@@ -937,7 +963,7 @@ function toReview() {
 function voters() { return Object.keys(H.S.ans).filter((id) => { const p = H.players.get(id); return p && !p.left && isLive(p); }); }
 function hostVote(p, m) {
   const S = H.S;
-  if (!p || !m || H.hold || S.phase !== 'review' || m.r !== S.ri || !S.ans[p.id] || S.done.includes(p.id)) return;
+  if (!p || !m || H.hold || S.phase !== 'review' || m.r !== S.ri || (m.g && m.g !== S.game) || !S.ans[p.id] || S.done.includes(p.id)) return;
   const pid = String(m.pid || ''); const cat = String(m.cat || '');
   if (pid === p.id || !S.ans[pid] || !S.cats.includes(cat) || S.auto[pid][cat]) return;
   S.votes[pid] = S.votes[pid] || {};
@@ -949,7 +975,7 @@ function hostVote(p, m) {
 }
 function hostDone(p, m) {
   const S = H.S;
-  if (!p || !m || S.phase !== 'review' || m.r !== S.ri || !S.ans[p.id] || S.done.includes(p.id)) return;
+  if (!p || !m || S.phase !== 'review' || m.r !== S.ri || (m.g && m.g !== S.game) || !S.ans[p.id] || S.done.includes(p.id)) return;
   S.done.push(p.id);
   checkReviewDone();
 }
