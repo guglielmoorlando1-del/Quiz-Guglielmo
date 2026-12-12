@@ -25,6 +25,9 @@ const VOWEL_COST = 500;
 const MIN_WIN = 1000;          // chi risolve una manche classica incassa almeno questo
 const SORPRESA = [500, 1000, 1500, 2500, 5000];
 const RAPIDA_PRIZE = [2000, 3000];
+const TRI_PRIZE = 1000;        // Triplete: 1.000 a frase...
+const TRI_BONUS = 2000;        // ...e 5.000 in tutto se le indovina tutte e tre la stessa persona
+const TRI_REND_MS = ms(6000);  // pausa tra una frase e l'altra del Triplete
 const READY_S = 5;
 const INTRO_MS = ms(3500);     // cartello "Manche N" all'inizio di ogni manche
 const TURN_MS = ms(30000);     // tempo per scegliere: gira, vocale o soluzione
@@ -335,6 +338,7 @@ function render(s) {
   const wk = (s.special ? 1 : 0) + ':' + (s.mult || 1);
   if (V.special !== wk) { V.special = wk; drawWheel($('#wheel-rot'), s.special, 100, true, s.mult || 1); wheelAngle(s.wheel.a); }
   $('#s-game').classList.toggle('double', (s.mult || 1) > 1);
+  $('#s-game').classList.toggle('fast', s.round.kind !== 'classica'); // Rapida e Triplete: niente ruota, tabellone più grande
   renderHeader(s);
   renderBoard(s, prev);
   renderPlayers(s);
@@ -344,16 +348,20 @@ function render(s) {
   if (s.wheel.sp) spinWheel(s.wheel.sp, mySpin && s.phase === 'spin'); else if (!wheelSpinning()) wheelAngle(s.wheel.a);
   $('#s-game').classList.toggle('spinning', s.phase === 'spin' || (s.phase === 'cons' && wheelSpinning()));
   renderControls(s);
-  renderOverlays(s, prev);
-  // tocca a me: il telefono vibra (se lo permette) così me ne accorgo anche se guardo la TV
-  const myTurn = V.me && ((s.phase === 'turn' && s.turn === V.me) || (s.phase === 'rsolve' && s.rap.booked === V.me));
-  const wasMine = prev && V.me && ((prev.phase === 'turn' && prev.turn === V.me) || (prev.phase === 'rsolve' && prev.rap && prev.rap.booked === V.me));
-  if (myTurn && !wasMine && !V.tv && (!prev || prev.turn !== V.me || prev.phase !== 'turn' || s.phase === 'rsolve')) { try { if (navigator.vibrate) navigator.vibrate(120); } catch (e) { /* non supportato */ } if (!prev || prev.turn !== V.me) sfx('info'); }
+  renderOverlays(s);
+  // tocca a me (turno nuovo o prenotazione accettata): il telefono vibra e la chat si chiude, così vedo i pulsanti
+  const gotTurn = V.me && s.turn === V.me && ['turn', 'jolly'].includes(s.phase) && (!prev || prev.turn !== V.me);
+  const gotBook = V.me && s.phase === 'rsolve' && s.rap.booked === V.me && (!prev || prev.phase !== 'rsolve');
+  if ((gotTurn || gotBook) && !V.tv) {
+    if (CH.open) chatOpen(false);
+    try { if (navigator.vibrate) navigator.vibrate(120); } catch (e) { /* non supportato */ }
+    if (gotTurn) sfx('info');
+  }
 }
 function renderHeader(s) {
   const r = s.round;
-  $('#g-round').textContent = r.kind === 'rapida' ? 'Rapida' : 'Manche ' + r.n + ' di ' + s.classics + ((s.mult || 1) > 1 ? ' · valori ×2' : '');
-  $('#g-cat').textContent = r.cat;
+  $('#g-round').textContent = r.kind === 'rapida' ? 'Rapida' : r.kind === 'triplete' ? 'Triplete ' + r.sub + '/3' : 'Manche ' + r.n + ' di ' + s.classics + ((s.mult || 1) > 1 ? ' · valori ×2' : '');
+  $('#g-cat').textContent = r.kind === 'triplete' ? 'Tema: ' + r.cat : r.cat;
   const used = $('#g-used');
   if (used.dataset.k === r.used + r.kind) return;
   used.dataset.k = r.used + r.kind; used.textContent = '';
@@ -362,7 +370,7 @@ function renderHeader(s) {
     if (VOWELS.includes(l)) b.classList.add('v');
     used.appendChild(b);
   });
-  used.classList.toggle('hidden', r.kind === 'rapida');
+  used.classList.toggle('hidden', r.kind !== 'classica');
 }
 function renderBoard(s, prev) {
   const board = $('#board');
@@ -437,7 +445,7 @@ function renderPlayers(s) {
     d.querySelector('.pt').textContent = 'Totale ' + money(p.total);
   });
 }
-const SPLASH = { bank: 'BANCAROTTA!', pass: 'PASSA!', jolly: 'JOLLY!', radd: 'RADDOPPIO!', sorp: 'SORPRESA!', vocali: 'SOLO VOCALI!', win: 'RISOLTO!', book: 'PRENOTATO!' };
+const SPLASH = { tri: 'TRIPLETE!', bank: 'BANCAROTTA!', pass: 'PASSA!', jolly: 'JOLLY!', radd: 'RADDOPPIO!', sorp: 'SORPRESA!', vocali: 'SOLO VOCALI!', win: 'RISOLTO!', book: 'PRENOTATO!' };
 function splash(x, sub) {
   const e = $('#splash');
   e.textContent = ''; e.append(el('b', null, SPLASH[x] || x)); if (sub) e.append(el('small', null, sub));
@@ -453,7 +461,7 @@ function renderMsg(s) {
   if (m.id && m.id !== V.msgId) {
     const first = !V.msgId; V.msgId = m.id;
     if (first) return;
-    if (m.x && m.x !== 'win' && (V.tv || m.who === V.me || m.x === 'vocali')) splash(m.x, m.who && m.who !== V.me ? nameOf(s, m.who) : '');
+    if (m.x && m.x !== 'win' && (V.tv || m.who === V.me || m.x === 'vocali' || m.x === 'tri')) splash(m.x, m.who && m.who !== V.me ? nameOf(s, m.who) : '');
     if (m.x === 'win' || m.x === 'bank') { const f = $('.boardframe'); f.classList.remove('party', 'alarm'); void f.offsetWidth; f.classList.add(m.x === 'win' ? 'party' : 'alarm'); ui.once('party', 3200, () => f.classList.remove('party', 'alarm')); }
     if (V.tv || m.who === V.me || m.k === 'win') {
       if (m.k === 'ok') sfx('ding', m.n); else if (m.k === 'ko') sfx('ko'); else if (m.k === 'bank') sfx('bank');
@@ -484,11 +492,11 @@ function renderControls(s) {
   const busy = pendingFor(s);
   const mine = me && s.turn === V.me;
   const r = s.round;
-  if (s.phase === 'rend') { waitText('Prossima manche tra poco…'); return; }
+  if (s.phase === 'rend') { waitText(s.rend && s.rend.more ? 'Arriva la frase successiva…' : 'Prossima manche tra poco…'); return; }
   if (!me) { panel('k-wait'); $('#k-wait').textContent = ''; ctl.classList.add('hidden'); return; }
   if (busy) { waitText('Un attimo…'); return; }
   switch (s.phase) {
-    case 'intro': waitText(r.kind === 'rapida' ? 'Preparati: nella Rapida vince chi prenota per primo!' : 'Si comincia…'); break;
+    case 'intro': waitText(r.kind === 'rapida' ? 'Preparati: nella Rapida vince chi prenota per primo!' : r.kind === 'triplete' ? 'Preparati: tre frasi, vince chi prenota per primo!' : 'Si comincia…'); break;
     case 'turn':
       if (!mine) { waitText('Tocca a ' + nameOf(s, s.turn)); break; }
       panel('k-main');
@@ -516,7 +524,7 @@ function renderControls(s) {
       panel('k-jolly');
       break;
     case 'rapida':
-      if (s.rap.out.includes(V.me)) { waitText('Hai già sbagliato questa Rapida: aspetta la prossima manche'); break; }
+      if (s.rap.out.includes(V.me)) { waitText(r.kind === 'triplete' ? 'Hai sbagliato questa frase: aspetta la prossima' : 'Hai già sbagliato questa Rapida: aspetta la prossima manche'); break; }
       panel('k-book');
       break;
     case 'rsolve':
@@ -552,18 +560,26 @@ function openSolve(s) {
     setTimeout(() => { try { inp.focus(); } catch (e) { /* ignorato */ } }, 60);
   }
 }
-function renderOverlays(s, prev) {
+function renderOverlays(s) {
   const intro = $('#intro');
   if (s.phase === 'intro') {
-    $('#intro-k').textContent = s.round.kind === 'rapida' ? 'Rapida · in palio ' + money(s.round.prize) : (s.mult || 1) > 1 ? 'Ultima manche · valori doppi!' : 'Manche ' + s.round.n + ' di ' + s.classics;
-    $('#intro-t').textContent = s.round.kind === 'rapida' ? 'Prenota per primo!' : (s.turn ? 'Comincia ' + nameOf(s, s.turn) : 'Si gira!');
-    $('#intro-c').textContent = 'Categoria: ' + s.round.cat;
+    const k = s.round.kind;
+    $('#intro-k').textContent = k === 'rapida' ? 'Rapida · in palio ' + money(s.round.prize) : k === 'triplete' ? 'Triplete · 3 frasi, 1.000 € l\'una · 5.000 € se le prendi tutte'
+      : (s.mult || 1) > 1 ? 'Ultima manche · valori doppi!' : 'Manche ' + s.round.n + ' di ' + s.classics;
+    $('#intro-t').textContent = k === 'rapida' ? 'Prenota per primo!' : k === 'triplete' ? 'Triplete!' : (s.turn ? 'Comincia ' + nameOf(s, s.turn) : 'Si gira!');
+    $('#intro-c').textContent = (k === 'triplete' ? 'Tema: ' : 'Categoria: ') + s.round.cat;
     intro.classList.remove('hidden');
   } else intro.classList.add('hidden');
   const rend = $('#rend');
   if (s.phase === 'rend' && s.rend) {
     const R = s.rend;
-    $('#rend-t').textContent = R.winner ? (R.winner === V.me ? 'Hai indovinato!' : nameOf(s, R.winner) + ' ha indovinato!') : 'Nessuno ha indovinato';
+    const key = s.game + ':' + s.ri + ':' + (s.round.sub || 0) + ':' + (R.winner || '');
+    const fresh = rend.dataset.k !== key; rend.dataset.k = key;
+    if (fresh) {
+    const tri = s.round.kind === 'triplete' ? 'Frase ' + s.round.sub + ' di 3: ' : '';
+    $('#rend-t').textContent = R.bonus ? 'TRIPLETE! ' + (R.winner === V.me ? 'Le hai prese tutte e tre!' : nameOf(s, R.winner) + ' le prende tutte e tre!')
+      : tri + (R.winner ? (R.winner === V.me ? 'hai indovinato!' : nameOf(s, R.winner) + ' ha indovinato!') : 'nessuno ha indovinato');
+    if (!tri && !R.bonus) $('#rend-t').textContent = $('#rend-t').textContent.charAt(0).toUpperCase() + $('#rend-t').textContent.slice(1);
     const rp = $('#rend-p'); rp.textContent = '';
     R.phrase.split(' ').forEach((w) => { const wd = el('span', 'rw'); Array.from(w).forEach((c, i) => { const t = el('i', null, c); t.style.animationDelay = (i * 40) + 'ms'; wd.appendChild(t); }); rp.appendChild(wd); });
     const list = $('#rend-list'); list.textContent = '';
@@ -576,12 +592,13 @@ function renderOverlays(s, prev) {
       row.append(el('span', null, (i + 1) + '. ' + p.name), el('b', null, money(p.total)));
       list.appendChild(row);
     });
-    const last = s.ri + 1 >= s.nRounds;
-    $('#rend-h').textContent = last ? 'Ultima manche conclusa: arriva la classifica finale' : 'Prossima manche tra poco…';
+    }
+    const last = s.ri + 1 >= s.nRounds && !R.more;
+    $('#rend-h').textContent = R.more ? 'Arriva la frase successiva…' : last ? 'Ultima manche conclusa: arriva la classifica finale' : 'Prossima manche tra poco…';
     $('#rend-next').classList.toggle('hidden', !V.host);
-    $('#rend-next').textContent = last ? 'Classifica finale' : 'Prossima manche';
-    if (!prev || prev.phase !== 'rend') { rend.classList.remove('hidden'); if (R.winner && (R.winner === V.me || V.tv)) confetti(); }
-  } else rend.classList.add('hidden');
+    $('#rend-next').textContent = R.more ? 'Prossima frase' : last ? 'Classifica finale' : 'Prossima manche';
+    if (fresh || rend.classList.contains('hidden')) { rend.classList.remove('hidden'); if (fresh && R.winner && (R.winner === V.me || V.tv)) confetti(); }
+  } else { rend.classList.add('hidden'); rend.dataset.k = ''; }
 }
 function confetti() {
   const box = el('div', 'confetti');
@@ -643,6 +660,76 @@ function renderEnd(s) {
   $('#e-wait').classList.toggle('hidden', V.host);
 }
 
+/* --- chat: in sala d'attesa e durante la partita ---
+   Chi organizza tiene gli ultimi 60 messaggi e li manda a tutti; chi entra o rientra li riceve insieme al benvenuto.
+   Sulla TV i messaggi compaiono come fumetti; sul telefono c'è la finestra della chat (con il numero dei non letti). */
+const CHAT_MAX = 60;
+const EMOJI_ONLY = /^(\p{Extended_Pictographic}|\uFE0F|\u200D|\s){1,8}$/u;
+function cleanChat(s) { return clean(s, 200); }
+function sanitizeMsg(m) {
+  if (!m || typeof m !== 'object') return null;
+  const text = cleanChat(m.text); if (!text) return null;
+  return { id: String(m.id || '').slice(0, 40), name: cleanName(m.name) || '?', ts: +m.ts || Date.now(), text };
+}
+const CH = { list: [], unread: 0, open: false };
+function chatReset(list) { CH.list = (list || []).map(sanitizeMsg).filter(Boolean).slice(-CHAT_MAX); CH.unread = 0; renderChats(true); }
+function chatAdd(m, quiet) {
+  m = sanitizeMsg(m); if (!m) return;
+  CH.list.push(m); if (CH.list.length > CHAT_MAX) CH.list.shift();
+  renderChats(false);
+  if (quiet || m.id === V.me) return;
+  if (onScreen('game')) {
+    if (!CH.open) { CH.unread++; renderBadge(); bubble(m); }
+  } else sfx('info');
+}
+function renderChats(full) { ['l-chat', 'w-chat', 'g-chat'].forEach((id) => renderChatLog($('#' + id + ' .chatlog'), full)); }
+// aggiunge solo i messaggi nuovi; ridisegna tutto solo se la lista è ripartita da capo
+function renderChatLog(log, full) {
+  const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
+  const head = CH.list.length ? CH.list[0].ts + CH.list[0].id : '';
+  if (full || +(log.dataset.count || 0) > CH.list.length || (log.dataset.first || '') !== head) { log.textContent = ''; log.dataset.count = '0'; }
+  log.dataset.first = head;
+  if (!CH.list.length) { log.textContent = ''; log.appendChild(el('p', 'empty', 'Nessun messaggio. Saluta gli altri!')); log.dataset.count = '0'; return; }
+  const empty = log.querySelector('.empty'); if (empty) empty.remove();
+  for (let i = +(log.dataset.count || 0); i < CH.list.length; i++) {
+    const m = CH.list[i];
+    const d = el('div', 'cmsg' + (m.id === V.me ? ' me' : '') + (EMOJI_ONLY.test(m.text) ? ' emoji' : ''));
+    d.append(el('b', null, m.name), document.createTextNode(m.text));
+    log.appendChild(d);
+  }
+  log.dataset.count = String(CH.list.length);
+  if (atBottom || CH.list[CH.list.length - 1].id === V.me) log.scrollTop = log.scrollHeight;
+}
+function renderBadge() { const b = $('#g-chatn'); b.textContent = CH.unread > 9 ? '9+' : String(CH.unread); b.classList.toggle('hidden', !CH.unread); }
+// fumetto che compare per qualche secondo (sempre sulla TV, sul telefono quando la chat è chiusa)
+function bubble(m) {
+  const box = $('#bubbles');
+  const d = el('div', 'bub' + (EMOJI_ONLY.test(m.text) ? ' emoji' : ''));
+  d.append(el('b', null, m.name), document.createTextNode(' ' + m.text));
+  box.appendChild(d);
+  while (box.children.length > 3) box.firstChild.remove();
+  setTimeout(() => d.classList.add('out'), 4200);
+  setTimeout(() => d.remove(), 4800);
+}
+function chatOpen(open) {
+  CH.open = open;
+  $('#g-chatbox').classList.toggle('hidden', !open);
+  if (open) { CH.unread = 0; renderBadge(); const log = $('#g-chat .chatlog'); log.scrollTop = log.scrollHeight; }
+}
+function sendChat(text) {
+  const t = cleanChat(text); if (!t) return false;
+  if (H) { if (!H.players.has('host')) return false; hostChat('host', t); return true; }
+  if (P && connOpen()) { try { P.conn.send({ t: 'chat', text: t }); } catch (e) { return false; } return true; }
+  toast('Non sei collegato, riprova tra un attimo'); return false;
+}
+['l-chat', 'w-chat', 'g-chat'].forEach((id) => {
+  const root = $('#' + id); const form = root.querySelector('.chatin'); const inp = form.querySelector('input');
+  form.addEventListener('submit', (e) => { e.preventDefault(); if (sendChat(inp.value)) inp.value = ''; });
+  root.querySelectorAll('.quick button').forEach((b) => b.addEventListener('click', () => sendChat(b.textContent)));
+});
+$('#g-chatbtn').addEventListener('click', () => chatOpen(!CH.open));
+$('#g-chatclose').addEventListener('click', () => chatOpen(false));
+
 /* --- mosse dal pannello: valgono per l'organizzatore che gioca e per i giocatori --- */
 function pendingFor(s) { return !V.host && P && P.pend && pendAlive(P.pend, s); }
 function doAct(a, extra) {
@@ -666,7 +753,7 @@ function sendSolve() {
 $('#b-jolly-yes').addEventListener('click', () => doAct('jolly', { use: true }));
 $('#b-jolly-no').addEventListener('click', () => doAct('jolly', { use: false }));
 $('#b-book').addEventListener('click', () => doAct('book'));
-$('#rend-next').addEventListener('click', () => { if (H && H.S.phase === 'rend' && !H.hold) nextRound(); });
+$('#rend-next').addEventListener('click', () => { if (H && H.S.phase === 'rend' && !H.hold) advance(); });
 // da tastiera (PC dell'organizzatore che gioca): lettere e barra spaziatrice per prenotare
 document.addEventListener('keydown', (e) => {
   if (!V.s || !onScreen('game') || e.target.tagName === 'INPUT' || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -707,11 +794,11 @@ $$('[data-go]').forEach((b) => b.addEventListener('click', () => go(b.dataset.go
 /* ================================================================ 6. ORGANIZZATORE */
 let H = null;
 const FRASI_OK = () => typeof FRASI !== 'undefined' && Array.isArray(FRASI);
-function loadPhrases(done) { loadScript('frasi.js', FRASI_OK, (ok) => { if (ok) $('#fcount').textContent = FRASI.length.toLocaleString('it-IT') + ' frasi da indovinare'; if (done) done(ok); }); }
+function loadPhrases(done) { loadScript('frasi.js', FRASI_OK, (ok) => { if (ok) $('#fcount').textContent = FRASI.length.toLocaleString('it-IT') + ' frasi da indovinare' + (typeof TRIPLETE !== 'undefined' ? ' e ' + TRIPLETE.length + ' Triplete' : ''); if (done) done(ok); }); }
 
 function prepareCreate() {
   const o = store.get(KEY.opts, {});
-  setSeg('c-screen', o.screen || 'tv'); setSeg('c-rounds', String(o.rounds || 4)); setSeg('c-rapida', o.rapida === 0 ? '0' : '1'); setSeg('c-special', o.special === 0 ? '0' : '1');
+  setSeg('c-screen', o.screen || 'tv'); setSeg('c-rounds', String(o.rounds || 4)); setSeg('c-rapida', o.rapida === 0 ? '0' : '1'); setSeg('c-special', o.special === 0 ? '0' : '1'); setSeg('c-triplete', o.triplete === 0 ? '0' : '1');
   $('#c-name').value = store.get(KEY.name, '');
   updateScreenHint();
   loadPhrases();
@@ -727,8 +814,8 @@ $('#c-open').addEventListener('click', () => {
   const name = cleanName($('#c-name').value);
   if (!tv && !name) { toast('Scrivi il tuo nome'); return; }
   if (!FRASI_OK()) { toast('Un attimo: sto caricando le frasi…'); loadPhrases((ok) => { if (!ok) toast('Non riesco a caricare le frasi: controlla la connessione', 4000); }); return; }
-  const settings = { tv, rounds: +segValue('c-rounds'), rapida: segValue('c-rapida') === '1', special: segValue('c-special') === '1', hostName: name };
-  store.set(KEY.opts, { screen: tv ? 'tv' : 'play', rounds: settings.rounds, rapida: settings.rapida ? 1 : 0, special: settings.special ? 1 : 0 });
+  const settings = { tv, rounds: +segValue('c-rounds'), rapida: segValue('c-rapida') === '1', special: segValue('c-special') === '1', triplete: segValue('c-triplete') === '1', hostName: name };
+  store.set(KEY.opts, { screen: tv ? 'tv' : 'play', rounds: settings.rounds, rapida: settings.rapida ? 1 : 0, special: settings.special ? 1 : 0, triplete: settings.triplete ? 1 : 0 });
   if (name) store.set(KEY.name, name);
   openRoom(settings);
 });
@@ -739,7 +826,7 @@ function newState(settings) {
 }
 function newHost(settings) {
   return { settings, code: null, peer: null, peerOpenAt: 0, keepCode: false, players: new Map(), S: newState(settings),
-    secret: '', list: [], rpos: [], starter: null, spinIdx: 0, tm: null, hold: null, readyLeft: 0, t: new Timers() };
+    secret: '', list: [], rpos: [], tri: null, chat: [], starter: null, spinIdx: 0, tm: null, hold: null, readyLeft: 0, t: new Timers() };
 }
 function openRoom(settings) {
   if (typeof Peer === 'undefined') { toast('Collegamento non disponibile: controlla la connessione e ricarica la pagina', 5000); return; }
@@ -756,6 +843,8 @@ function hostScreens() {
   viewReset();
   V.me = H.settings.tv ? null : 'host'; V.tv = H.settings.tv; V.host = true;
   document.body.classList.toggle('tv', H.settings.tv);
+  document.body.classList.toggle('nochat', H.settings.tv); // la TV mostra i messaggi ma non scrive
+  chatReset(H.chat); chatOpen(false);
   $('#l-site').textContent = baseUrl().replace(/^https?:\/\//, '');
   $('#l-code').textContent = H.code || '····';
   $('#l-qr').textContent = '';
@@ -874,7 +963,7 @@ function onTimer() {
     case 'jolly': passTurn(); break;
     case 'rapida': if (rapHidden() > 1) rapStep(); else noWinner(); break;
     case 'rsolve': rapWrong(S.rap.booked, true); break;
-    case 'rend': nextRound(); break;
+    case 'rend': advance(); break;
     default: break;
   }
 }
@@ -890,6 +979,7 @@ function startGame() {
     seq.unshift({ kind: 'rapida', n: 0 });
     if (st.rounds >= 3) seq.splice(seq.length - Math.ceil(st.rounds / 2), 0, { kind: 'rapida', n: 0 });
   }
+  if (st.triplete) seq.splice(seq.length - 1, 0, { kind: 'triplete', n: 0 }); // come in TV: prima dell'ultima manche
   const picks = pickPhrases(seq);
   if (!picks) { toast('Non ci sono abbastanza frasi', 4000); return; }
   let rap = 0;
@@ -907,8 +997,12 @@ function pickPhrases(seq) {
   const seen = seenMap();
   const all = shuffle(FRASI.map((f) => ({ cat: f[0], text: f[1], id: fid(f[1]) })).filter((f) => fitsBoard(f.text)));
   all.sort((a, b) => (seen[a.id] || 0) - (seen[b.id] || 0));
+  const tris = shuffle((typeof TRIPLETE !== 'undefined' ? TRIPLETE : []).filter((t) => Array.isArray(t[1]) && t[1].length === 3 && t[1].every(fitsBoard))
+    .map((t) => ({ cat: t[0], texts: t[1], text: t[1][0], id: fid(t[0] + t[1].join('')) })));
+  tris.sort((a, b) => (seen[a.id] || 0) - (seen[b.id] || 0));
   const used = new Set(); const cats = [];
   const out = seq.map((r) => {
+    if (r.kind === 'triplete') { const t = tris.find((x) => !used.has(x.id)); if (t) used.add(t.id); return t || null; }
     const ok = (f) => !used.has(f.id) && (r.kind !== 'rapida' || letterPos(f.text).length >= 12) && (r.kind === 'rapida' || letterPos(f.text).length >= 9);
     const f = all.find((x) => ok(x) && !cats.slice(-2).includes(x.cat)) || all.find(ok);
     if (!f) return null;
@@ -929,7 +1023,8 @@ function nextRound() {
   if (S.ri >= H.list.length) { endGame(); return; }
   const r = H.list[S.ri];
   H.secret = r.text; H.rpos = [];
-  S.round = { kind: r.kind, n: r.n, cat: r.cat, board: maskLetters(r.text, ''), used: '', prize: r.prize || 0 };
+  H.tri = r.kind === 'triplete' ? { i: 0, wins: [] } : null;
+  S.round = { kind: r.kind, n: r.n, cat: r.cat, board: maskLetters(r.text, ''), used: '', prize: r.kind === 'triplete' ? TRI_PRIZE : r.prize || 0, sub: r.kind === 'triplete' ? 1 : 0 };
   S.mult = r.kind === 'classica' && r.n === S.classics && S.classics >= 3 ? 2 : 1; // ultima manche: valori doppi
   H.players.forEach((p) => { p.bank = 0; });
   S.slot = null; S.rend = null; S.rap = null; S.msg = null;
@@ -946,10 +1041,10 @@ function firstPlayer(n) {
 }
 function beginRound() {
   const S = H.S;
-  if (S.round.kind === 'rapida') {
+  if (S.round.kind === 'rapida' || S.round.kind === 'triplete') {
     S.rap = { booked: null, out: [], k: 1 };
     setPhase('rapida');
-    say('Rapida: le lettere si scoprono da sole. Prenota quando hai capito!', 'info');
+    say(S.round.kind === 'triplete' ? 'Triplete sul tema «' + S.round.cat + '»: frase 1 di 3. Prenota quando hai capito!' : 'Rapida: le lettere si scoprono da sole. Prenota quando hai capito!', 'info');
     startTimer(RAP_STEP, false);
     push();
   } else {
@@ -1083,27 +1178,51 @@ function passTurn() {
 }
 function roundWin(p) {
   const S = H.S; const r = S.round;
-  let gain;
-  if (r.kind === 'rapida') { gain = r.prize; H.starter = p.id; } else { gain = Math.max(p.bank, MIN_WIN); H.starter = null; }
+  let gain; let bonus = false;
+  if (r.kind === 'rapida') { gain = r.prize; H.starter = p.id; }
+  else if (r.kind === 'triplete') {
+    gain = TRI_PRIZE; H.tri.wins.push(p.id);
+    bonus = H.tri.i === 2 && H.tri.wins.length === 3 && H.tri.wins.every((id) => id === p.id);
+    if (bonus) gain += TRI_BONUS;
+  } else { gain = Math.max(p.bank, MIN_WIN); H.starter = null; }
   p.total += gain;
   H.players.forEach((x) => { x.bank = 0; });
   r.board = H.secret;
-  S.rend = { winner: p.id, gain, phrase: H.secret };
+  const more = r.kind === 'triplete' && H.tri.i < 2;
+  S.rend = { winner: p.id, gain, phrase: H.secret, more, bonus };
   S.turn = null; if (S.rap) S.rap.booked = null;
-  say(p.name + ' ha indovinato! +' + money(gain), 'win', p.id, 0, 'win');
+  if (bonus) say('TRIPLETE! ' + p.name + ' indovina tutte e tre le frasi: ' + money(TRI_PRIZE * 3 + TRI_BONUS) + ' in tutto!', 'win', p.id, 0, 'tri');
+  else say(p.name + ' ha indovinato! +' + money(gain), 'win', p.id, 0, 'win');
   setPhase('rend');
-  startTimer(REND_MS, false);
+  startTimer(more ? TRI_REND_MS : REND_MS, false);
   push();
 }
 function noWinner() {
   const S = H.S;
   S.round.board = H.secret;
-  S.rend = { winner: null, gain: 0, phrase: H.secret };
+  const more = S.round.kind === 'triplete' && H.tri.i < 2;
+  if (S.round.kind === 'triplete') H.tri.wins.push(null);
+  S.rend = { winner: null, gain: 0, phrase: H.secret, more };
   S.turn = null; if (S.rap) S.rap.booked = null;
-  H.starter = null;
+  if (S.round.kind !== 'triplete') H.starter = null;
   say('Nessuno ha indovinato', 'ko');
   setPhase('rend');
-  startTimer(REND_MS, false);
+  startTimer(more ? TRI_REND_MS : REND_MS, false);
+  push();
+}
+// dopo i risultati: prossima frase del Triplete oppure prossima manche
+function advance() { if (H.S.rend && H.S.rend.more) nextSub(); else nextRound(); }
+function nextSub() {
+  const S = H.S; const r = H.list[S.ri];
+  stopTimer();
+  H.tri.i++;
+  H.secret = r.texts[H.tri.i]; H.rpos = [];
+  S.round.board = maskLetters(H.secret, ''); S.round.sub = H.tri.i + 1;
+  S.rend = null;
+  S.rap = { booked: null, out: [], k: (S.rap ? S.rap.k : 0) + 1 };
+  say('Triplete: frase ' + S.round.sub + ' di 3 sul tema «' + S.round.cat + '»', 'info');
+  setPhase('rapida');
+  startTimer(RAP_STEP, false);
   push();
 }
 
@@ -1173,6 +1292,7 @@ function onHostMsg(conn, msg) {
     case 'sync': if (Date.now() - p.lastSync > 700) { p.lastSync = Date.now(); sendState(p); } break;
     case 'act': hostAct(p, msg.m); break;
     case 'ready': if (H.S.phase === 'lobby') { p.ready = !!msg.v; afterPlayersChange(); } break;
+    case 'chat': hostChat(p.id, msg.text); break;
     case 'leave':
       if (H.S.phase === 'lobby' || H.S.phase === 'end') H.players.delete(p.id); else { p.connected = false; p.left = true; p.lostAt = 0; }
       afterPlayersChange();
@@ -1198,11 +1318,23 @@ function hostJoin(conn, msg) {
     H.players.set(id, p);
     H.keepCode = true;
   }
-  sendTo(p, { t: 'welcome', id: p.id, name: p.name, hold: H.hold ? H.hold.reason : 0 });
+  sendTo(p, { t: 'welcome', id: p.id, name: p.name, hold: H.hold ? H.hold.reason : 0, chat: H.chat });
   if (isNew && H.S.phase === 'lobby') toast(p.name + ' è nella sala');
   afterPlayersChange(true);
   if (H.hold) holdTick();
   saveHost(true);
+}
+function hostChat(fromId, text) {
+  if (!H) return;
+  const t = cleanChat(text); if (!t) return;
+  const p = H.players.get(fromId); if (!p) return;
+  const now = Date.now(); if (now - (p.lastChat || 0) < 700) return; // niente raffiche
+  p.lastChat = now;
+  const m = { id: fromId, name: p.name, text: t, ts: now };
+  H.chat.push(m); if (H.chat.length > CHAT_MAX) H.chat.shift();
+  broadcast({ t: 'chat', m });
+  chatAdd(m);
+  saveHost();
 }
 function afterPlayersChange() {
   if (!H) return;
@@ -1298,8 +1430,8 @@ function closeRoom() {
   const peer = H.peer; H = null;
   store.del(KEY.host); tabMark.del();
   setTimeout(() => { try { if (peer) peer.destroy(); } catch (e) { /* ignorato */ } }, 300);
-  setHold(null); letSleep(); viewReset();
-  document.body.classList.remove('tv');
+  setHold(null); letSleep(); viewReset(); chatReset([]); chatOpen(false);
+  document.body.classList.remove('tv', 'nochat');
   show('home');
 }
 
@@ -1375,7 +1507,7 @@ window.addEventListener('pageshow', (e) => { if (H && e.persisted) hostBack(); }
 /* --- copia della partita sul dispositivo dell'organizzatore --- */
 function snapshot() {
   if (H.tm && H.t.has('tm')) H.tm.left = Math.max(0, H.tm.end - Date.now());
-  return { v: 1, at: Date.now(), code: H.code, settings: H.settings, S: H.S, secret: H.secret, list: H.list, rpos: H.rpos, starter: H.starter, spinIdx: H.spinIdx,
+  return { v: 1, at: Date.now(), code: H.code, settings: H.settings, S: H.S, secret: H.secret, list: H.list, rpos: H.rpos, tri: H.tri, starter: H.starter, spinIdx: H.spinIdx, chat: H.chat,
     tm: H.tm ? { dur: H.tm.dur, left: H.tm.left, show: H.tm.show } : null,
     players: Array.from(H.players.values()).map((p) => ({ id: p.id, name: p.name, isHost: p.isHost, bank: p.bank, total: p.total, jolly: p.jolly, left: p.left,
       on: !p.isHost && (H.hold ? H.hold.wait.includes(p.id) : isLive(p)) })) };
@@ -1394,7 +1526,9 @@ function restoreHost(s) {
   if (P) leaveGame(true);
   H = newHost(s.settings);
   Object.assign(H, { code: s.code, keepCode: true, secret: String(s.secret || ''), list: Array.isArray(s.list) ? s.list : [], rpos: Array.isArray(s.rpos) ? s.rpos : [],
-    starter: s.starter || null, spinIdx: +s.spinIdx || 0 });
+    tri: s.tri && Array.isArray(s.tri.wins) ? s.tri : null, starter: s.starter || null, spinIdx: +s.spinIdx || 0,
+    chat: Array.isArray(s.chat) ? s.chat.map(sanitizeMsg).filter(Boolean).slice(-60) : [] });
+  if (H.S.round && H.S.round.kind === 'triplete' && !H.tri) H.tri = { i: Math.max(0, (H.S.round.sub || 1) - 1), wins: [] };
   H.S = Object.assign(newState(s.settings), s.S);
   if (!['lobby', 'end'].includes(H.S.phase) && (!H.S.round || !H.secret)) Object.assign(H.S, newState(s.settings), { phase: 'lobby' });
   s.players.forEach((x) => {
@@ -1455,7 +1589,8 @@ function joinGame(code, name, again) {
   P = { code, name, id: myPid(), peer: null, conn: null, connected: false, connecting: false, ever: !!again,
     findUntil: Date.now() + FIND_MS, retries: 0, reconnectAt: 0, left: false, lastMsg: Date.now(), hostHold: 0, s: null, pend: null, savedAt: 0, t: new Timers() };
   viewReset(); V.me = P.id; V.tv = false; V.host = false;
-  document.body.classList.remove('tv');
+  document.body.classList.remove('tv', 'nochat');
+  chatReset([]); chatOpen(false);
   tabMark.set('player:' + code);
   rememberJoin();
   $('#j-status').textContent = 'Mi collego…';
@@ -1612,7 +1747,7 @@ function leaveGame(silent) {
   const peer = P.peer; P = null;
   store.del(KEY.join); tabMark.del();
   setTimeout(() => { try { if (peer) peer.destroy(); } catch (e) { /* ignorato */ } }, 300);
-  setHold(null); letSleep(); viewReset();
+  setHold(null); letSleep(); viewReset(); chatReset([]); chatOpen(false);
   $('#j-go').disabled = false;
   if (!silent) show('home');
 }
@@ -1633,6 +1768,7 @@ function onPlayerMsg(m) {
     case 'full': leaveGame(true); show('join'); $('#j-status').textContent = 'La partita è al completo (' + MAX_PLAYERS + ' giocatori).'; break;
     case 'welcome':
       P.id = m.id; P.name = m.name; V.me = m.id;
+      if (Array.isArray(m.chat)) chatReset(m.chat);
       $('#j-go').disabled = false;
       setHostHold(m.hold);
       rememberJoin();
@@ -1646,6 +1782,7 @@ function onPlayerMsg(m) {
       render(m.s);
       break;
     }
+    case 'chat': chatAdd(m.m); break;
     case 'closed': toast('La partita è stata chiusa', 4000); leaveGame(); break;
     default: break;
   }

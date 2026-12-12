@@ -47,6 +47,7 @@
         <li>Al tuo turno <b>giri la ruota</b> e chiami una consonante: vinci il valore uscito per ogni volta che la lettera compare. Puoi anche <b>comprare una vocale</b> (500) o <b>dare la soluzione</b>.</li>
         <li>Se la lettera non c'è, esce <b>Passa</b> o sbagli la soluzione, il turno passa al prossimo. Con <b>Bancarotta</b> perdi anche quanto hai vinto nella manche. Il <b>Jolly</b> ti salva il turno una volta.</li>
         <li>Chi indovina la frase incassa il montepremi della manche (almeno 1.000). Nell'<b>ultima manche</b> i valori della ruota sono <b>doppi</b>.</li>
+        <li>Nel <b>Triplete</b> arrivano tre frasi sullo stesso tema: 1.000 € a frase, 5.000 € a chi le indovina tutte e tre.</li>
         <li>Nella <b>Rapida</b> le lettere si scoprono da sole: prenota per primo e risolvi!</li>
       </ol>
     </details>
@@ -84,6 +85,11 @@
         <button data-v="1" class="on" aria-pressed="true">Sì</button><button data-v="0" aria-pressed="false">No</button>
       </div>
       <p class="hint"><b>Raddoppio</b>: se la consonante c'è, il montepremi della manche raddoppia. <b>Sorpresa</b>: il valore di ogni lettera si scopre dopo, da 500 a 5.000.</p>
+      <span class="lbl" id="c-triplete-l">Triplete</span>
+      <div class="seg" id="c-triplete" role="group" aria-labelledby="c-triplete-l">
+        <button data-v="1" class="on" aria-pressed="true">Sì</button><button data-v="0" aria-pressed="false">No</button>
+      </div>
+      <p class="hint">Tre frasi sullo stesso tema, senza ruota: le lettere si scoprono da sole e chi prenota per primo prova a risolvere. 1.000 € a frase, 5.000 € a chi le indovina tutte e tre. Arriva prima dell'ultima manche.</p>
       <button class="big primary" id="c-open">Apri la sala</button>
     </div>
   </section>
@@ -107,6 +113,11 @@
         <div class="plist" id="l-list"></div>
         <p class="readyinfo" id="l-ready"></p>
         <button class="big ready hidden" id="l-me-ready" aria-pressed="false"></button>
+<div class="chat" id="l-chat">
+          <div class="chatlog" aria-live="polite"></div>
+          <form class="chatin" autocomplete="off"><input maxlength="200" placeholder="Scrivi un messaggio…" aria-label="Messaggio"><button type="submit" aria-label="Invia">➤</button></form>
+          <div class="quick"><button type="button">👋</button><button type="button">😂</button><button type="button">👏</button><button type="button">🔥</button><button type="button">😱</button><button type="button">🍀</button><button type="button">Forza!</button></div>
+        </div>
         <button class="big primary" id="l-start" disabled>Inizia la partita</button>
         <button class="small danger" id="l-close">Chiudi sala</button>
       </div>
@@ -134,6 +145,11 @@
       <button class="big ready" id="w-ready" aria-pressed="false"></button>
       <p class="readyinfo" id="w-readyinfo"></p>
       <div class="plist" id="w-list"></div>
+      <div class="chat" id="w-chat">
+          <div class="chatlog" aria-live="polite"></div>
+          <form class="chatin" autocomplete="off"><input maxlength="200" placeholder="Scrivi un messaggio…" aria-label="Messaggio"><button type="submit" aria-label="Invia">➤</button></form>
+          <div class="quick"><button type="button">👋</button><button type="button">😂</button><button type="button">👏</button><button type="button">🔥</button><button type="button">😱</button><button type="button">🍀</button><button type="button">Forza!</button></div>
+        </div>
       <button class="small ghost" id="w-leave">Esci</button>
     </div>
   </section>
@@ -143,6 +159,7 @@
     <header class="gbar">
       <span id="g-round" class="pill"></span>
       <span id="g-cat" class="cat"></span>
+      <button id="g-chatbtn" class="quit chatbtn" aria-label="Chat">💬<span id="g-chatn" class="badge hidden"></span></button>
       <button id="g-quit" class="quit" aria-label="Esci">✕</button>
     </header>
     <div class="stage">
@@ -187,6 +204,15 @@
       <div id="k-book" class="kbook hidden"><button class="act book" id="b-book">PRENOTA!</button></div>
     </div>
 
+    <div id="g-chatbox" class="drawer hidden" role="dialog" aria-label="Chat della partita">
+      <div class="drawerhead"><b>Chat</b><button type="button" class="quit" id="g-chatclose" aria-label="Chiudi la chat">✕</button></div>
+      <div class="chat" id="g-chat">
+          <div class="chatlog" aria-live="polite"></div>
+          <form class="chatin" autocomplete="off"><input maxlength="200" placeholder="Scrivi un messaggio…" aria-label="Messaggio"><button type="submit" aria-label="Invia">➤</button></form>
+          <div class="quick"><button type="button">👋</button><button type="button">😂</button><button type="button">👏</button><button type="button">🔥</button><button type="button">😱</button><button type="button">🍀</button><button type="button">Forza!</button></div>
+        </div>
+    </div>
+    <div id="bubbles" class="bubbles" aria-live="polite"></div>
     <div id="splash" class="splash hidden" aria-hidden="true"></div>
     <div id="intro" class="overlay hidden"><div class="introbox"><p id="intro-k"></p><h2 id="intro-t"></h2><p id="intro-c" class="cat"></p></div></div>
     <div id="rend" class="overlay hidden"><div class="rendbox"><h2 id="rend-t"></h2><p id="rend-p" class="phrase"></p><div id="rend-list" class="rlist"></div><p class="hint" id="rend-h"></p><button class="big primary hidden" id="rend-next">Prossima manche</button></div></div>
