@@ -44,7 +44,11 @@ const SRV = (() => {
   const [host, port] = v.split(':');
   return { host, port: +port || 9000, path: '/', secure: false };
 })();
-function peerOpts() { return Object.assign({ debug: 1 }, SRV || {}); }
+// server per attraversare router e reti mobili: STUN per scoprire l'indirizzo pubblico, TURN di PeerJS come relè
+const ICE = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }, { urls: 'stun:stun.cloudflare.com:3478' },
+  { urls: ['turn:eu-0.turn.peerjs.com:3478', 'turn:us-0.turn.peerjs.com:3478'], username: 'peerjs', credential: 'peerjsp' }];
+const PONTE_MS = 3000; // collegamento diretto non ancora aperto dopo 3 s: provo anche il ponte
+function peerOpts() { return Object.assign({ debug: 1 }, SRV ? SRV : { config: { iceServers: ICE, sdpSemantics: 'unified-plan' } }); }
 function retrySignal(peer) {
   if (!peer || peer.destroyed || !peer.disconnected) return;
   if (peer.lastRetry && Date.now() - peer.lastRetry < 4000) return;
@@ -887,6 +891,7 @@ function startPeer(code) {
     saveHost(true);
   });
   peer.on('connection', setupHostConn);
+  if (typeof Ponte !== 'undefined') Ponte.listen(peer, setupHostConn); // collegamenti di riserva
   peer.on('disconnected', () => { setTimeout(() => { if (H && H.peer === peer) retrySignal(peer); }, 1500); });
   peer.on('error', (err) => {
     if (!H || H.peer !== peer) return;
@@ -1491,6 +1496,7 @@ function connectPlayer() {
   P.t.clear('retry');
   P.connecting = true;
   P.conn = null;
+  if (P.dialing) { P.dialing.attempts.forEach((c) => { try { c.close(); } catch (e) { /* ignorato */ } }); P.dialing = null; }
   if (P.peer && !P.peer.destroyed && P.peer.open && !P.noReuse) { dial(P.peer); return; }
   P.noReuse = false;
   try { if (P.peer) P.peer.destroy(); } catch (e) { /* ignorato */ }
@@ -1499,7 +1505,7 @@ function connectPlayer() {
   P.t.once('signal', 20000, () => {
     if (P && P.peer === peer && P.connecting && !P.conn) failOrRetry('Non riesco a raggiungere il servizio di collegamento: prova a cambiare rete (Wi-Fi/dati) o a disattivare VPN e blocchi.');
   });
-  peer.on('open', () => { if (!P || P.peer !== peer) return; P.t.clear('signal'); if (P.connecting && !P.conn) dial(peer); });
+  peer.on('open', () => { if (!P || P.peer !== peer) return; P.t.clear('signal'); if (P.connecting && !P.conn && !P.dialing) dial(peer); });
   peer.on('disconnected', () => { setTimeout(() => { if (P && P.peer === peer && !P.left) retrySignal(peer); }, 1000); });
   peer.on('error', (err) => {
     if (!P || P.peer !== peer) return;
@@ -1510,28 +1516,45 @@ function connectPlayer() {
       : ['network', 'server-error', 'socket-error', 'socket-closed'].includes(err.type) ? 'Non riesco a raggiungere il servizio di collegamento: controlla la connessione e riprova.' : undefined);
   });
 }
+// prima provo il collegamento diretto; se dopo qualche secondo non si è aperto provo anche il ponte (passa dal servizio
+// di collegamento: funziona anche quando reti e router bloccano il diretto). Vince il primo che si apre.
 function dial(peer) {
-  const conn = peer.connect(PREFIX + P.code, { reliable: true, serialization: 'json' });
-  if (!conn) { P.noReuse = true; failOrRetry(); return; }
-  P.conn = conn;
-  let opened = false;
-  P.t.once('dial', P.ever ? 8000 : 20000, () => {
-    if (opened || !P || P.conn !== conn) return;
-    P.conn = null; P.noReuse = true;
-    try { conn.close(); } catch (e) { /* ignorato */ }
-    failOrRetry('Partita trovata, ma il collegamento con chi l\'ha creata non riesce: prova a passare tutti sullo stesso Wi-Fi.');
+  const D = { attempts: [], done: false };
+  P.dialing = D;
+  const quiet = (c) => { try { c.close(); } catch (e) { /* ignorato */ } };
+  const attach = (conn) => {
+    if (!conn) return;
+    D.attempts.push(conn);
+    conn.on('open', () => {
+      if (D.done || !P || P.dialing !== D) { if (!P || P.conn !== conn) quiet(conn); return; }
+      D.done = true; P.dialing = null;
+      D.attempts.forEach((c) => { if (c !== conn) quiet(c); });
+      P.conn = conn; P.relay = !!conn.relay;
+      P.t.clear('dial'); P.t.clear('ponte');
+      // rientro dopo un lungo silenzio: l'avviso "mi ricollego" resta finché non arriva lo stato aggiornato
+      const quietFor = P.ever ? Math.min(Date.now() - P.lastMsg, QUIET_MS + 1) : 0;
+      Object.assign(P, { connected: true, connecting: false, ever: true, retries: 0, lastMsg: Date.now() - quietFor });
+      updatePlayerHold();
+      conn.send({ t: 'join', id: P.id, name: P.name });
+    });
+    conn.on('data', (m) => { if (P && P.conn === conn) { try { onPlayerMsg(m); } catch (e) { console.warn(e); } } });
+    conn.on('close', () => { if (P && P.conn === conn) { P.t.clear('dial'); P.connected = false; failOrRetry(); } });
+  };
+  const viaPonte = () => { if (!D.done && P && P.dialing === D && typeof Ponte !== 'undefined') attach(Ponte.connect(peer, PREFIX + P.code)); };
+  if (P.relay && typeof Ponte !== 'undefined') viaPonte(); // l'ultima volta è servito il ponte: lo uso subito
+  else {
+    const conn = peer.connect(PREFIX + P.code, { reliable: true, serialization: 'json' });
+    if (!conn) { P.dialing = null; P.noReuse = true; failOrRetry(); return; } // il servizio è caduto proprio adesso
+    attach(conn);
+    P.t.once('ponte', PONTE_MS, viaPonte);
+  }
+  // primo ingresso: le reti lente possono metterci un po'; un rientro bloccato invece lo riprovo presto da capo
+  P.t.once('dial', P.ever ? 12000 : 25000, () => {
+    if (D.done || !P || P.dialing !== D) return;
+    P.dialing = null; P.noReuse = true; P.relay = false;
+    D.attempts.forEach(quiet);
+    failOrRetry('Partita trovata, ma non riesco a parlare con il dispositivo di chi l\'ha creata: controlla che lì la pagina del gioco sia aperta e lo schermo acceso, poi riprova.');
   });
-  conn.on('open', () => {
-    opened = true;
-    if (!P || P.conn !== conn) { try { conn.close(); } catch (e) { /* superato */ } return; }
-    P.t.clear('dial');
-    const quietFor = P.ever ? Math.min(Date.now() - P.lastMsg, QUIET_MS + 1) : 0;
-    Object.assign(P, { connected: true, connecting: false, ever: true, retries: 0, lastMsg: Date.now() - quietFor });
-    updatePlayerHold();
-    conn.send({ t: 'join', id: P.id, name: P.name });
-  });
-  conn.on('data', (m) => { if (P && P.conn === conn) { try { onPlayerMsg(m); } catch (e) { console.warn(e); } } });
-  conn.on('close', () => { if (P && P.conn === conn) { P.t.clear('dial'); P.connected = false; failOrRetry(); } });
 }
 function failOrRetry(msg) {
   if (!P || P.left) return;
