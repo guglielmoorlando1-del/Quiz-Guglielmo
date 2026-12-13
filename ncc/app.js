@@ -22,7 +22,7 @@ const MAX_PLAYERS = 12;
 const READY_S = 5;
 const LETTER_MS = ms(3800);    // estrazione della lettera
 const STOP_MS = ms(10000);     // dopo lo STOP restano 10 secondi
-const COLLECT_MS = ms(3000);   // tempo per far arrivare le ultime risposte
+const COLLECT_MS = ms(6000);   // al massimo, per far arrivare le ultime risposte (finisce appena sono arrivate tutte)
 const REVIEW_MS = ms(75000);   // controllo delle risposte (finisce prima se tutti hanno finito)
 const SCORE_MS = ms(15000);    // punteggi del turno, poi lettera successiva
 const HB_MS = 2000;
@@ -174,23 +174,132 @@ function norm(s) { return base(String(s || '')).toLowerCase().replace(/[^a-z0-9]
 // per riconoscere le parole uguali: "il Leone", "leone" e "Leóne" contano come la stessa
 function wordKey(s) { const w = norm(s).split(' ').filter(Boolean); if (w.length > 1 && ARTICLES.includes(w[0])) w.shift(); return w.join(''); }
 // la parola deve iniziare con la lettera; un articolo davanti è ammesso ("la Spezia", "l'Aquila")
-function startsOk(text, letter) {
+// per fiumi, laghi e monti conta il nome: "Lago d'Iseo" vale per la I, "Monte Bianco" per la B (e anche per la M)
+function startsOk(text, letter, cat) {
   const w = norm(text).split(' ').filter(Boolean);
   if (!w.length) return false;
   const l = letter.toLowerCase();
   if (w[0][0] === l) return true;
-  return ARTICLES.includes(w[0]) && w.length > 1 && w[1][0] === l;
+  if (ARTICLES.includes(w[0]) && w.length > 1 && w[1][0] === l) return true;
+  if (cat === 'Fiumi, laghi e monti') { let i = 0; while (i < w.length - 1 && GEO_PRE.includes(w[i])) i++; return w[i][0] === l; }
+  return false;
 }
 // controllo automatico: '' = valida, altrimenti il motivo
-function autoCheck(text, letter) {
+function autoCheck(text, letter, cat) {
   const n = norm(text);
   if (!n) return 'vuota';
-  if (!startsOk(text, letter)) return 'lettera';
+  if (!startsOk(text, letter, cat)) return 'lettera';
   if (n.replace(/ /g, '').length < 2) return 'corta';
   return '';
 }
-const WHY = { vuota: 'vuota', lettera: 'non inizia con', corta: 'troppo corta' };
+const WHY = { vuota: 'vuota', lettera: 'non inizia con', corta: 'troppo corta', inventata: 'non sembra una parola', dubbia: 'non trovata' };
+const HARD_WHY = ['vuota', 'lettera', 'corta', 'inventata']; // non si possono salvare con i voti
 function cleanAns(s) { return clean(s, 40); }
+
+/* --- controllo automatico delle parole (lo fa solo chi organizza, che carica dizionario ed elenchi) ---
+   Ogni risposta viene cercata nell'elenco della sua categoria (comuni e città, nomi, animali, frutta e verdura...)
+   o nel dizionario per le categorie libere (Cose, Aggettivi, Verbi, categorie inventate).
+   Trovata: vale, gli altri possono bocciarla. Non trovata: non vale, a meno che gli altri non la salvino.
+   Senza senso ("Iiii", "Krtz"): non vale mai. */
+const CAT_LIST = { 'Nomi': 'nomi', 'Città': 'citta', 'Animali': 'animali', 'Frutta e verdura': 'frutta', 'Mestieri': 'mestieri',
+  'Cognomi': 'cognomi', 'Nazioni': 'nazioni', 'Fiori e piante': 'piante', 'Cibi e piatti': 'cibi', 'Personaggi famosi': 'personaggi',
+  'Film': 'film', 'Cantanti e gruppi': 'cantanti', 'Marche': 'marche', 'Sport': 'sport', 'Colori': 'colori', 'Parti del corpo': 'corpo',
+  'Oggetti di casa': 'casa', 'Calciatori': 'calciatori', 'Fiumi, laghi e monti': 'geografia', 'Serie TV e cartoni': 'serie',
+  'Attori e attrici': 'attori', 'Mezzi di trasporto': 'trasporti', 'Strumenti musicali': 'strumenti' };
+const STOPW = ['di', 'da', 'a', 'in', 'con', 'su', 'per', 'tra', 'fra', 'e', 'o', 'd', 'del', 'dello', 'della', 'dei', 'degli', 'delle',
+  'al', 'allo', 'alla', 'ai', 'agli', 'alle', 'dal', 'dalla', 'dai', 'nel', 'nella', 'nei', 'sul', 'sulla', 'the', 'of', 'and'].concat(ARTICLES);
+const GEO_PRE = ['d', 'lago', 'laghi', 'fiume', 'fiumi', 'monte', 'monti', 'mar', 'mare', 'vulcano', 'massiccio', 'catena', 'isola', 'citta', 'comune', 'di', 'del', 'della', 'dei', 'degli', 'delle', 'dello'];
+function dictReady() { return typeof PAROLE === 'string' && typeof CATEGORIE === 'object' && !!CATEGORIE; }
+function loadDict(done) {
+  let n = 0; const fin = () => { if (++n === 2 && done) done(dictReady()); };
+  loadScript('categorie.js', () => typeof CATEGORIE === 'object', fin);
+  loadScript('parole.js', () => typeof PAROLE === 'string', fin);
+}
+// ricerca binaria in un elenco ordinato "\nparola\nparola\n" (niente copie in memoria: il dizionario è grande)
+function inList(str, k) {
+  if (!str || !k) return false;
+  let lo = 0; let hi = str.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    const s = str.lastIndexOf('\n', mid); const e = str.indexOf('\n', s + 1);
+    const w = str.slice(s + 1, e);
+    if (w === k) return true;
+    if (w < k) lo = e; else hi = s;
+  }
+  return false;
+}
+function plurals(t) {
+  const r = [];
+  if (/chi$/.test(t)) r.push(t.slice(0, -3) + 'co');
+  if (/ghi$/.test(t)) r.push(t.slice(0, -3) + 'go');
+  if (/che$/.test(t)) r.push(t.slice(0, -3) + 'ca');
+  if (/ghe$/.test(t)) r.push(t.slice(0, -3) + 'ga');
+  if (/[cg]i$/.test(t)) r.push(t.slice(0, -1) + 'io');
+  if (/i$/.test(t)) { const b = t.slice(0, -1); r.push(b + 'o', b + 'e', b + 'a'); }
+  if (/e$/.test(t)) r.push(t.slice(0, -1) + 'a');
+  return r;
+}
+// tutti i modi di leggere una risposta: con e senza articolo, al singolare, senza "lago di" / "monte"...
+function answerKeys(text, geo) {
+  const out = new Set();
+  const add = (w) => {
+    if (!w.length) return;
+    out.add(w.join(''));
+    plurals(w[w.length - 1]).forEach((p) => out.add(w.slice(0, -1).join('') + p));
+    if (w.length > 1) plurals(w[0]).forEach((p) => out.add(p + w.slice(1).join('')));
+  };
+  let w = norm(text).split(' ').filter(Boolean);
+  add(w);
+  if (w.length > 1 && ARTICLES.includes(w[0])) { w = w.slice(1); add(w); }
+  if (geo) { while (w.length > 1 && GEO_PRE.includes(w[0])) w = w.slice(1); add(w); }
+  return Array.from(out);
+}
+const FUZZ = {};
+function lev1(a, b) { // distanza di modifica al massimo 1 (un errore di battitura)
+  if (a === b) return true;
+  const la = a.length; const lb = b.length;
+  if (Math.abs(la - lb) > 1) return false;
+  let i = 0; while (i < la && i < lb && a[i] === b[i]) i++;
+  if (la === lb) return a.slice(i + 1) === b.slice(i + 1) || (a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2));
+  return la > lb ? a.slice(i + 1) === b.slice(i) : a.slice(i) === b.slice(i + 1);
+}
+function fuzzyIn(name, k) {
+  if (k.length < 6) return false;
+  if (!FUZZ[name]) FUZZ[name] = CATEGORIE[name].split('\n').filter(Boolean);
+  return FUZZ[name].some((x) => x[0] === k[0] && lev1(x, k));
+}
+function inDict(k) { return inList(PAROLE, k) || plurals(k).some((p) => inList(PAROLE, p)); }
+function recognized(cat, text) {
+  const list = CAT_LIST[cat];
+  const keys = answerKeys(text, list === 'geografia' || list === 'citta');
+  if (list) {
+    const str = CATEGORIE[list];
+    if (keys.some((k) => inList(str, k))) return true;
+    return keys.slice(0, 2).some((k) => fuzzyIn(list, k));
+  }
+  const words = norm(text).split(' ').filter(Boolean);
+  if (cat === 'Verbi') {
+    const k = words.join('');
+    if (/(are|ere|ire|rre)$/.test(k) && inList(PAROLE, k)) return true;
+    return /(arsi|ersi|irsi)$/.test(k) && inList(PAROLE, k.slice(0, -2) + 'e'); // "lavarsi" → "lavare"
+  }
+  // Cose, Aggettivi e categorie inventate: ogni parola importante deve esistere (o la risposta è in un elenco)
+  if (Object.keys(CATEGORIE).some((n) => keys.some((k) => inList(CATEGORIE[n], k)))) return true;
+  const main = words.filter((x) => !STOPW.includes(x));
+  return main.length > 0 && main.every((x) => inDict(x));
+}
+function nonsense(text) {
+  const words = norm(text).split(' ').filter(Boolean); const k = words.join('');
+  return /([a-z])\1\1/.test(k) || words.some((x) => x.length >= 3 && !/[aeiouy]/.test(x)) || /[aeiou]{5,}/.test(k) ||
+    /[^aeiouy0-9]{4,}/.test(k) || (k.length >= 5 && /^([a-z]{1,3})\1+[a-z]?$/.test(k));
+}
+// controllo completo di una risposta (solo da chi organizza): '' = vale
+function checkAnswer(text, letter, cat) {
+  const why = autoCheck(text, letter, cat);
+  if (why || !dictReady()) return why;
+  try { if (recognized(cat, text)) return ''; } catch (e) { return ''; }
+  return nonsense(text) ? 'inventata' : 'dubbia';
+}
 
 /* ================================================================ 4. vista (uguale per organizzatore e giocatori) */
 let V = { s: null, me: null, tv: false, host: false, msgId: '', tf: 0, formKey: '', rollKey: '', rollT: 0, finalSent: '', rvKey: '', rv: {} };
@@ -320,7 +429,7 @@ function progressText(s) {
 function checkInputs(s) {
   let all = true;
   $$('#w-form input').forEach((i) => {
-    const why = autoCheck(i.value, s.letter);
+    const why = autoCheck(i.value, s.letter, i.dataset.cat);
     const row = i.parentNode;
     row.classList.toggle('ok', !why); row.classList.toggle('ko', !!why && why !== 'vuota');
     row.querySelector('.aok').textContent = !why ? '✓' : why === 'vuota' ? '' : '✗';
@@ -362,11 +471,13 @@ function renderBoard(s) {
 // (più chi l'ha già votata e poi è uscito, così il suo voto non pesa più di quello degli altri)
 function judge(s, pid, cat) {
   const txt = (s.ans[pid] || {})[cat] || '';
-  const why = s.auto[pid] ? s.auto[pid][cat] : autoCheck(txt, s.letter);
+  const why = s.auto[pid] ? s.auto[pid][cat] : autoCheck(txt, s.letter, cat);
   const list = (s.votes[pid] || {})[cat] || [];
   const live = new Set(s.players.filter((p) => p.on).map((p) => p.id));
   const voters = Object.keys(s.ans).filter((id) => id !== pid && (live.has(id) || list.includes(id))).length;
-  return { txt, why, votes: list.length, voters, bad: !!why || (voters > 0 && list.length * 2 > voters) };
+  const pass = voters > 0 && list.length * 2 > voters;
+  if (why === 'dubbia') return { txt, why, votes: list.length, voters, save: true, bad: !pass }; // non trovata: vale solo se la salvano
+  return { txt, why, votes: list.length, voters, save: false, bad: !!why || pass };
 }
 function roundKey(s) { return s.game + ':' + s.ri; }
 const vk = (pid, cat) => JSON.stringify([pid, cat]);
@@ -375,7 +486,8 @@ function renderReview(s, me) {
   const canVote = !!me && !!s.ans[V.me];
   const done = s.done.includes(V.me) || (!!P && P.doneR === roundKey(s));
   const expect = Object.keys(s.ans).filter((id) => s.players.some((p) => p.id === id && p.on)).length;
-  $('#rv-h').textContent = canVote ? (done ? 'Aspetto gli altri (' + s.done.length + ' su ' + expect + ')…' : 'Tocca ✗ sulle parole sbagliate degli altri. Una parola non vale se la boccia più della metà.') : 'I giocatori controllano le risposte…';
+  $('#rv-h').textContent = (canVote ? (done ? 'Aspetto gli altri (' + s.done.length + ' su ' + expect + ')…' : 'Tocca ✗ per bocciare una parola sbagliata, ✓ per salvare una parola giusta che il dizionario non conosce. Decide la maggioranza.') : 'I giocatori controllano le risposte…') +
+    (s.dict === false ? ' (Controllo automatico non disponibile: decidono solo i voti.)' : '');
   const ids = Object.keys(s.ans);
   // la tabella si costruisce una volta per turno; poi si aggiornano solo voti e segni, così un tocco non va mai perso
   const key = roundKey(s) + '|' + ids.join(',') + '|' + (canVote ? 1 : 0) + '|' + s.cats.join(',');
@@ -390,8 +502,8 @@ function renderReview(s, me) {
         const tag = el('span', 'rvtag');
         row.append(el('span', 'rvn', nameOf(s, pid)), el('span', 'rvt', j.txt || '—'), tag);
         const r = { row, tag, btn: null, cnt: null };
-        if (canVote && pid !== V.me && !j.why) {
-          const b = el('button', 'vote'); b.type = 'button'; b.setAttribute('aria-label', 'Boccia ' + j.txt);
+        if (canVote && pid !== V.me && (!j.why || j.save)) {
+          const b = el('button', 'vote'); b.type = 'button'; b.setAttribute('aria-label', (j.save ? 'Salva ' : 'Boccia ') + j.txt);
           b.addEventListener('click', () => { const cur = V.s; if (cur && cur.phase === 'review') castVote(pid, cat, !myVote(cur, pid, cat)); });
           row.appendChild(b); r.btn = b;
         } else { r.cnt = el('span', 'vcount'); row.appendChild(r.cnt); }
@@ -403,19 +515,19 @@ function renderReview(s, me) {
   }
   s.cats.forEach((cat) => {
     const keys = {};
-    ids.forEach((pid) => { const j = judge(s, pid, cat); if (!j.why) keys[wordKey(j.txt)] = (keys[wordKey(j.txt)] || 0) + 1; });
+    ids.forEach((pid) => { const j = judge(s, pid, cat); if (!j.bad) keys[wordKey(j.txt)] = (keys[wordKey(j.txt)] || 0) + 1; });
     ids.forEach((pid) => {
       const r = V.rv[vk(pid, cat)]; if (!r) return;
       const j = judge(s, pid, cat);
-      r.row.classList.toggle('bad', j.bad);
-      r.tag.textContent = j.why ? (j.why === 'lettera' ? 'non inizia con ' + s.letter : WHY[j.why]) : keys[wordKey(j.txt)] > 1 ? 'uguale ad altri' : '';
+      r.row.classList.toggle('bad', j.bad); r.row.classList.toggle('unk', !!j.save);
+      r.tag.textContent = j.why === 'dubbia' ? (j.bad ? 'non trovata' : 'salvata') : j.why ? (j.why === 'lettera' ? 'non inizia con ' + s.letter : WHY[j.why]) : keys[wordKey(j.txt)] > 1 ? 'uguale ad altri' : '';
       if (r.btn) {
         const mine = myVote(s, pid, cat);
-        r.btn.className = 'vote' + (mine ? ' on' : '');
-        r.btn.textContent = '✗' + (j.votes ? ' ' + j.votes : '');
+        r.btn.className = 'vote' + (j.save ? ' save' : '') + (mine ? ' on' : '');
+        r.btn.textContent = (j.save ? '✓' : '✗') + (j.votes ? ' ' + j.votes : '');
         r.btn.setAttribute('aria-pressed', mine ? 'true' : 'false');
         r.btn.disabled = done;
-      } else r.cnt.textContent = j.votes ? '✗ ' + j.votes : '';
+      } else r.cnt.textContent = j.votes ? (j.save ? '✓ ' : '✗ ') + j.votes : '';
     });
   });
   const b = $('#b-done');
@@ -470,7 +582,9 @@ function renderScore(s, me, prev) {
     s.cats.forEach((cat) => {
       const p = s.pts[V.me][cat] || 0; const txt = (s.ans[V.me] || {})[cat] || '—';
       const row = el('div', 'scrow p' + p);
-      row.append(el('span', 'scc', cat), el('span', 'sct', txt), el('b', null, '+' + p));
+      const t = el('span', 'sct', txt);
+      if (!p && txt !== '—') { const j = judge(s, V.me, cat); t.appendChild(el('small', null, j.why === 'dubbia' ? 'non trovata nel dizionario' : j.why ? (j.why === 'lettera' ? 'non inizia con ' + s.letter : WHY[j.why]) : 'bocciata')); }
+      row.append(el('span', 'scc', cat), t, el('b', null, '+' + p));
       mine.appendChild(row);
     });
   }
@@ -721,7 +835,7 @@ $('#c-open').addEventListener('click', () => {
 
 function newState(settings) {
   return { v: 0, op: 0, game: '', phase: 'lobby', ri: -1, nRounds: settings.rounds, cats: settings.cats.slice(), letter: '', stopBy: null,
-    prog: {}, fin: [], ans: {}, auto: {}, votes: {}, done: [], pts: null, msg: null, end: null, cd: 0 };
+    prog: {}, fin: [], ans: {}, auto: {}, votes: {}, done: [], dict: true, pts: null, msg: null, end: null, cd: 0 };
 }
 function newHost(settings) {
   return { settings, code: null, peer: null, peerOpenAt: 0, keepCode: false, players: new Map(), S: newState(settings),
@@ -731,6 +845,7 @@ function openRoom(settings) {
   if (typeof Peer === 'undefined') { toast('Collegamento non disponibile: controlla la connessione e ricarica la pagina', 5000); return; }
   if (P) leaveGame(true);
   H = newHost(settings);
+  loadDict();
   if (!settings.tv) H.players.set('host', newPlayer('host', settings.hostName, null, true));
   hostScreens();
   push();
@@ -902,8 +1017,8 @@ function liveIds() { return Array.from(H.players.values()).filter((p) => !p.left
 function hostAns(p, m) {
   const S = H.S;
   if (!p || !m || typeof m !== 'object' || m.g !== S.game || m.r !== S.ri || !['write', 'stop', 'collect'].includes(S.phase)) return;
-  if (S.phase !== 'collect' || !H.ans[p.id] || m.fin) H.ans[p.id] = cleanAnswers(m.a);
-  const n = S.cats.filter((c) => !autoCheck(H.ans[p.id][c], S.letter)).length;
+  H.ans[p.id] = cleanAnswers(m.a); // il canale è ordinato: l'ultimo messaggio arrivato è sempre il più recente
+  const n = S.cats.filter((c) => !autoCheck(H.ans[p.id][c], S.letter, c)).length;
   let changed = false;
   if (S.prog[p.id] !== n) { S.prog[p.id] = n; changed = true; }
   if (m.fin && !S.fin.includes(p.id)) { S.fin.push(p.id); changed = true; }
@@ -921,7 +1036,7 @@ function hostAct(p, m) {
   if (m.a === 'stop' && S.phase === 'write') {
     if (m.ans) H.ans[p.id] = cleanAnswers(m.ans);
     const a = H.ans[p.id];
-    if (!a || S.cats.some((c) => autoCheck(a[c], S.letter))) return; // può dire STOP solo chi ha scritto tutto
+    if (!a || S.cats.some((c) => autoCheck(a[c], S.letter, c))) return; // può dire STOP solo chi ha scritto tutto
     S.prog[p.id] = S.cats.length;
     S.stopBy = p.id;
     say(p.name + ' ha detto STOP!', 'ko', p.id, 'stop');
@@ -943,17 +1058,25 @@ function collect() {
 function toReview() {
   const S = H.S;
   if (S.phase !== 'collect') return;
+  // dizionario non ancora caricato (pagina appena riaperta, rete lenta): lo aspetto fino a 10 secondi
+  if (!dictReady() && (H.dictTry || 0) < 20) {
+    if (!H.dictTry) loadDict();
+    H.dictTry = (H.dictTry || 0) + 1;
+    stopTimer(); startTimer(500, false); // alla scadenza si riprova da qui
+    return;
+  }
+  H.dictTry = 0;
   stopTimer();
-  S.ans = {}; S.auto = {}; S.votes = {}; S.done = [];
+  S.ans = {}; S.auto = {}; S.votes = {}; S.done = []; S.dict = dictReady();
   H.players.forEach((p) => {
     if (p.left && !H.ans[p.id]) return;
     const a = H.ans[p.id] || cleanAnswers({});
     S.ans[p.id] = a;
     S.auto[p.id] = {};
-    S.cats.forEach((c) => { S.auto[p.id][c] = autoCheck(a[c], S.letter); });
+    S.cats.forEach((c) => { S.auto[p.id][c] = checkAnswer(a[c], S.letter, c); });
   });
   // da controllare servono almeno due persone con qualche parola valida
-  const writers = Object.keys(S.ans).filter((id) => S.cats.some((c) => !S.auto[id][c]));
+  const writers = Object.keys(S.ans).filter((id) => S.cats.some((c) => !S.auto[id][c] || S.auto[id][c] === 'dubbia'));
   if (Object.keys(S.ans).length < 2 || !writers.length) { setPhase('review'); toScore(); return; }
   say('Controllate le risposte degli altri', 'info');
   setPhase('review');
@@ -965,7 +1088,7 @@ function hostVote(p, m) {
   const S = H.S;
   if (!p || !m || H.hold || S.phase !== 'review' || m.r !== S.ri || (m.g && m.g !== S.game) || !S.ans[p.id] || S.done.includes(p.id)) return;
   const pid = String(m.pid || ''); const cat = String(m.cat || '');
-  if (pid === p.id || !S.ans[pid] || !S.cats.includes(cat) || S.auto[pid][cat]) return;
+  if (pid === p.id || !S.ans[pid] || !S.cats.includes(cat) || HARD_WHY.includes(S.auto[pid][cat])) return;
   S.votes[pid] = S.votes[pid] || {};
   const list = S.votes[pid][cat] || [];
   const has = list.includes(p.id);
@@ -1295,6 +1418,7 @@ function restoreHost(s) {
       { connected: !!x.isHost, total: +x.total || 0, rt: +x.rt || 0, left: !!x.left, lastSeen: x.isHost ? Date.now() : 0, wasLive: !!x.isHost }));
   });
   hostScreens();
+  loadDict();
   if (!['lobby', 'end'].includes(H.S.phase)) {
     H.hold = { since: Date.now(), reason: 'restore', backAt: Date.now(), wait: s.players.filter((x) => x && x.on).map((x) => x.id) };
     if (s.tm) H.tm = { dur: +s.tm.dur || 1000, left: +s.tm.left || 0, end: 0, show: !!s.tm.show };
@@ -1577,5 +1701,5 @@ function onPlayerMsg(m) {
     offerResume();
   }
   window.addEventListener('beforeunload', (e) => { if (H && !['lobby', 'end'].includes(H.S.phase)) { e.preventDefault(); e.returnValue = ''; } });
-  if (QS.has('test')) window.__nc = { get H() { return H; }, get P() { return P; }, get V() { return V; }, autoCheck, startsOk, scoreRound, judge, wordKey };
+  if (QS.has('test')) window.__nc = { get H() { return H; }, get P() { return P; }, get V() { return V; }, autoCheck, startsOk, scoreRound, judge, wordKey, checkAnswer, dictReady };
 })();

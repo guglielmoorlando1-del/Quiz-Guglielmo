@@ -302,3 +302,9 @@ body.tv .bub { font-size: 22px; padding: 10px 16px; }
   .act { padding: 10px; font-size: 16px; }
   .rvrow { min-height: 38px; padding: 3px 4px; }
 }
+/* parole non trovate nel dizionario: si possono salvare con ✓ */
+.rvrow.unk .rvt { color: #ffe08a; }
+.rvrow.unk.bad .rvt { color: #ffb3b3; }
+.vote.save { color: #a6f5d2; }
+.vote.save.on { background: var(--ok); border-color: var(--ok); color: #042417; }
+.sct small { display: block; font-size: 12px; font-weight: 700; color: var(--ko); }
