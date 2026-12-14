@@ -616,9 +616,10 @@ function renderScore(s, me, prev) {
     });
   }
   const list = $('#sc-list'); list.textContent = '';
-  s.players.slice().sort((a, b) => b.total - a.total).forEach((p, i) => {
+  const sorted = s.players.slice().sort((a, b) => b.total - a.total); const pos = places(sorted, (p) => p.total);
+  sorted.forEach((p, i) => {
     const row = el('div', 'rrow' + (p.id === V.me ? ' me' : ''));
-    row.append(el('span', null, (i + 1) + '. ' + p.name), el('span', 'rt', p.rt ? '+' + p.rt : ''), el('b', null, pts(p.total)));
+    row.append(el('span', null, pos[i] + '. ' + p.name), el('span', 'rt', p.rt ? '+' + p.rt : ''), el('b', null, pts(p.total)));
     list.appendChild(row);
   });
   const last = s.ri + 1 >= s.nRounds;
@@ -669,22 +670,30 @@ function fillPlist(box, s) {
     box.appendChild(c);
   });
 }
+// posizioni con i pari merito (1, 1, 3, ...) e nomi in elenco ("Anna, Luca e Sara")
+function places(list, val) { return list.map((x) => 1 + list.filter((y) => val(y) > val(x)).length); }
+function names(list) { const n = list.map((p) => p.name); return n.length > 3 ? n.length + ' giocatori' : n.length > 1 ? n.slice(0, -1).join(', ') + ' e ' + n[n.length - 1] : n.join(''); }
 function renderEnd(s) {
   setHold(null);
   if (!onScreen('end')) {
     show('end');
     const rank = s.end.rank;
+    const pos = places(rank, (p) => p.total); // pari merito: stessa posizione
+    const top = rank.filter((p, i) => pos[i] === 1);
     const pod = $('#e-podium'); pod.textContent = '';
     [1, 0, 2].forEach((i) => {
       const p = rank[i]; if (!p) return;
-      const d = el('div', 'pod p' + (i + 1));
-      d.append(el('div', 'pname', p.name), el('div', 'pval', pts(p.total)), el('div', 'pbar', String(i + 1)));
+      const d = el('div', 'pod p' + Math.min(3, pos[i]) + (p.id === V.me ? ' me' : ''));
+      d.append(el('div', 'pname', p.name), el('div', 'pval', pts(p.total)), el('div', 'pbar', String(pos[i])));
       pod.appendChild(d);
     });
     const list = $('#e-list'); list.textContent = '';
-    rank.slice(3).forEach((p, i) => { const r = el('div', 'rrow' + (p.id === V.me ? ' me' : '')); r.append(el('span', null, (i + 4) + '. ' + p.name), el('b', null, pts(p.total))); list.appendChild(r); });
-    $('#e-title').textContent = rank.length && rank[0].id === V.me ? 'Hai vinto!' : rank.length ? 'Ha vinto ' + rank[0].name + '!' : 'Partita finita';
-    const winner = rank.length && (V.tv || rank[0].id === V.me);
+    rank.slice(3).forEach((p, i) => { const r = el('div', 'rrow' + (p.id === V.me ? ' me' : '')); r.append(el('span', null, pos[i + 3] + '. ' + p.name), el('b', null, pts(p.total))); list.appendChild(r); });
+    const iWin = top.some((p) => p.id === V.me);
+    $('#e-title').textContent = !rank.length ? 'Partita finita'
+      : top.length > 1 ? (iWin ? 'Pareggio! Primi a pari merito' : 'Pareggio tra ' + names(top) + '!')
+        : iWin ? 'Hai vinto!' : 'Ha vinto ' + top[0].name + '!';
+    const winner = rank.length && (V.tv || iWin);
     if (ambient(s)) { sfx('drumroll', { dur: 1.1 }); ui.once('endsnd', 1250, () => { if (winner) confetti(); sfx('fanfare'); sfx('applause', { dur: 3 }); }); }
     else if (winner) { confetti(); sfx('fanfare'); }
   }
@@ -1184,8 +1193,11 @@ function toScore() {
     p.rt = row ? Object.keys(row).reduce((t, c) => t + row[c], 0) : 0;
     p.total += p.rt;
   });
-  let best = null; H.players.forEach((p) => { if (p.rt && (!best || p.rt > best.rt)) best = p; });
-  say(best ? 'Turno a ' + best.name + ' (+' + best.rt + ')' : 'Nessun punto in questo turno', best ? 'win' : 'info', best ? best.id : null);
+  const all = Array.from(H.players.values()).filter((p) => !p.left || p.rt);
+  const bestPts = Math.max(0, ...all.map((p) => p.rt));
+  const best = all.filter((p) => bestPts && p.rt === bestPts);
+  say(!best.length ? 'Nessun punto in questo turno' : best.length > 1 ? 'Turno pari: ' + names(best) + ' (+' + bestPts + ')' : 'Turno a ' + best[0].name + ' (+' + bestPts + ')',
+    best.length ? 'win' : 'info', best.length === 1 ? best[0].id : null);
   setPhase('score');
   startTimer(SCORE_MS, true);
   push();

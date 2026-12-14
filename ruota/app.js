@@ -596,9 +596,10 @@ function renderOverlays(s) {
       const row = el('div', 'rrow win'); const g = el('b'); row.append(el('span', null, '🏆 ' + nameOf(s, R.winner)), g); list.appendChild(row);
       g.dataset.v = 0; countTo(g, R.gain);
     }
-    s.players.slice().sort((a, b) => b.total - a.total).forEach((p, i) => {
+    const sorted = s.players.slice().sort((a, b) => b.total - a.total); const pos = places(sorted, (p) => p.total);
+    sorted.forEach((p, i) => {
       const row = el('div', 'rrow' + (p.id === V.me ? ' me' : ''));
-      row.append(el('span', null, (i + 1) + '. ' + p.name), el('b', null, money(p.total)));
+      row.append(el('span', null, pos[i] + '. ' + p.name), el('b', null, money(p.total)));
       list.appendChild(row);
     });
     }
@@ -648,22 +649,30 @@ function fillPlist(box, s) {
     box.appendChild(c);
   });
 }
+// posizioni con i pari merito (1, 1, 3, ...) e nomi in elenco ("Anna, Luca e Sara")
+function places(list, val) { return list.map((x) => 1 + list.filter((y) => val(y) > val(x)).length); }
+function names(list) { const n = list.map((p) => p.name); return n.length > 3 ? n.length + ' giocatori' : n.length > 1 ? n.slice(0, -1).join(', ') + ' e ' + n[n.length - 1] : n.join(''); }
 function renderEnd(s) {
   setHold(null);
   if (!onScreen('end')) {
     show('end');
     const rank = s.end.rank;
+    const pos = places(rank, (p) => p.total); // pari merito: stessa posizione
+    const top = rank.filter((p, i) => pos[i] === 1);
     const pod = $('#e-podium'); pod.textContent = '';
     [1, 0, 2].forEach((i) => {
       const p = rank[i]; if (!p) return;
-      const d = el('div', 'pod p' + (i + 1));
-      d.append(el('div', 'pname', p.name), el('div', 'pval', money(p.total)), el('div', 'pbar', String(i + 1)));
+      const d = el('div', 'pod p' + Math.min(3, pos[i]) + (p.id === V.me ? ' me' : ''));
+      d.append(el('div', 'pname', p.name), el('div', 'pval', money(p.total)), el('div', 'pbar', String(pos[i])));
       pod.appendChild(d);
     });
     const list = $('#e-list'); list.textContent = '';
-    rank.slice(3).forEach((p, i) => { const r = el('div', 'rrow'); r.append(el('span', null, (i + 4) + '. ' + p.name), el('b', null, money(p.total))); list.appendChild(r); });
-    $('#e-title').textContent = rank.length && rank[0].id === V.me ? 'Hai vinto!' : rank.length ? 'Ha vinto ' + rank[0].name + '!' : 'Partita finita';
-    const winner = rank.length && (V.tv || rank[0].id === V.me);
+    rank.slice(3).forEach((p, i) => { const r = el('div', 'rrow' + (p.id === V.me ? ' me' : '')); r.append(el('span', null, pos[i + 3] + '. ' + p.name), el('b', null, money(p.total))); list.appendChild(r); });
+    const iWin = top.some((p) => p.id === V.me);
+    $('#e-title').textContent = !rank.length ? 'Partita finita'
+      : top.length > 1 ? (iWin ? 'Pareggio! Primi a pari merito' : 'Pareggio tra ' + names(top) + '!')
+        : iWin ? 'Hai vinto!' : 'Ha vinto ' + top[0].name + '!';
+    const winner = rank.length && (V.tv || iWin);
     if (V.tv || V.host || winner) {
       sfx('drumroll', { dur: 1.1 });
       ui.once('endsnd', 1250, () => { if (winner) confetti(); sfx('fanfare'); Suoni.play('applause', { dur: 3 }); });
@@ -1138,7 +1147,7 @@ function land(idx) {
     case 'val': say(p.name + ': ' + money(s.v * mult()) + '! Scegli una consonante', 'info', p.id); break;
     case 'radd': say(p.name + ': Raddoppio! Se la consonante c\'è, il montepremi raddoppia', 'jolly', p.id, 0, 'radd'); break;
     case 'sorp': say(p.name + ': Sorpresa! Il valore della lettera si scopre dopo', 'jolly', p.id, 0, 'sorp'); break;
-    case 'bank': p.bank = 0; say('Bancarotta! ' + p.name + ' perde il montepremi della manche', 'bank', p.id, 0, 'bank'); loseTurn('bank'); return;
+    case 'bank': p.bank = 0; p.total = 0; say('Bancarotta! ' + p.name + ' perde tutto: la manche e il totale', 'bank', p.id, 0, 'bank'); loseTurn('bank'); return; // la regola di casa: si azzera anche quanto vinto prima
     case 'pass': say('Passa! ' + p.name + ' perde il turno', 'ko', p.id, 0, 'pass'); loseTurn('pass'); return;
     case 'jolly': p.jolly = Math.min(2, p.jolly + 1); say(p.name + ' vince un Jolly! Gira ancora', 'jolly', p.id, 0, 'jolly'); setTurn(p.id); return;
     default: break;

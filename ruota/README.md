@@ -13,7 +13,7 @@ Il gioco della ruota da fare in compagnia, nel browser: niente da installare.
 - Al tuo turno: **Gira la ruota** → scegli una consonante e vinci il valore uscito per ogni volta che compare.
 - **Compra vocale**: costa 500 dal montepremi della manche.
 - **Risolvi**: scrivi la frase (accenti, apostrofi e maiuscole non contano; nelle frasi lunghe un errore di battitura è perdonato).
-- Lettera assente, *Passa*, soluzione sbagliata o tempo scaduto: il turno passa. *Bancarotta* azzera anche il montepremi della manche. Il **Jolly** salva il turno una volta.
+- Lettera assente, *Passa*, soluzione sbagliata o tempo scaduto: il turno passa. *Bancarotta* azzera tutto: il montepremi della manche e anche il totale vinto nelle manche precedenti. Il **Jolly** salva il turno una volta.
 - Chi indovina incassa il montepremi della manche (almeno 1.000); gli altri lo perdono.
 - Nell'ultima manche (con almeno 3 manche classiche) i valori della ruota sono doppi.
 - Quando restano solo vocali si possono comprare anche senza 500 in cassa.

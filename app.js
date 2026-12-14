@@ -473,13 +473,16 @@ function teamBars(teams, crown) {
   });
   return tw;
 }
+// posizione con i pari merito: stessi punti e stesse risposte giuste = stessa posizione (1, 1, 3...)
+function placeOf(list, r) { return 1 + list.filter((y) => y.score > r.score || (y.score === r.score && y.correct > r.correct)).length; }
+function namesOf(list) { const n = list.map((p) => p.name); return n.length > 3 ? n.length + ' giocatori' : n.length > 1 ? n.slice(0, -1).join(', ') + ' e ' + n[n.length - 1] : n.join(''); }
 function rankRow(r, i, msg, myId) {
   const row = el('div', 'rrow' + (r.id === myId ? ' me' : ''));
   const nm = el('span');
   if (msg.teams && TEAM_COLORS[r.team]) { const d = el('span', 'tdot'); d.style.background = TEAM_COLORS[r.team]; nm.appendChild(d); }
   nm.appendChild(document.createTextNode(r.name));
   const res = msg.results && msg.results[r.id];
-  row.append(el('span', 'pos', String(i + 1)), nm,
+  row.append(el('span', 'pos', String(placeOf(msg.ranking, r))), nm,
     el('span', 'delta' + (res && res.pts ? '' : ' zero'), res ? (res.pts ? '+' + fmt(res.pts) : '0') : ''),
     el('span', 'pts', fmt(r.score)));
   return row;
@@ -491,20 +494,25 @@ function showEnd(msg, myId, savedText, canRematch) {
   [1, 0, 2].forEach((i) => {
     if (!r[i]) return;
     const d = el('div', 'pod p' + (i + 1));
-    d.append(el('div', 'nm', r[i].name), el('div', 'blk', String(i + 1)), el('div', 'sc', fmt(r[i].score) + ' pt'));
+    d.className = 'pod p' + Math.min(3, placeOf(r, r[i]));
+    d.append(el('div', 'nm', r[i].name), el('div', 'blk', String(placeOf(r, r[i]))), el('div', 'sc', fmt(r[i].score) + ' pt'));
     pod.appendChild(d);
   });
   const tbox = $('#e-teams'); tbox.textContent = '';
   if (msg.teams) tbox.appendChild(teamBars(msg.teams, true));
   const list = $('#e-list'); list.textContent = '';
-  r.forEach((x, i) => {
+  r.forEach((x) => {
     const row = el('div', 'rrow' + (x.id === myId ? ' me' : ''));
-    row.append(el('span', 'pos', String(i + 1)), el('span', null, x.name), el('span', 'delta zero', x.correct + '/' + msg.total), el('span', 'pts', fmt(x.score)));
+    row.append(el('span', 'pos', String(placeOf(r, x))), el('span', null, x.name), el('span', 'delta zero', x.correct + '/' + msg.total), el('span', 'pts', fmt(x.score)));
     list.appendChild(row);
   });
   $('#e-saved').textContent = savedText || '';
   $('#e-again').classList.toggle('hidden', !canRematch);
-  const iWon = !!(myId && r.length && r[0].id === myId);
+  const top = r.filter((x) => placeOf(r, x) === 1);
+  const iWon = !!(myId && top.some((x) => x.id === myId));
+  $('#e-title').textContent = r.length < 2 ? 'Classifica finale'
+    : top.length > 1 ? (iWon ? 'Pareggio! Primi a pari merito' : 'Pareggio tra ' + namesOf(top) + '!')
+      : iWon ? 'Hai vinto!' : 'Ha vinto ' + top[0].name + '!';
   if (H && showEnd.played !== msg) { showEnd.played = msg; sfx('drumroll', { dur: 1 }); ui.once('endsnd', 1150, () => { sfx('fanfare'); sfx('applause', { dur: 3 }); }); }
   else if (iWon && !H) sfx('fanfare');
   show('end');
