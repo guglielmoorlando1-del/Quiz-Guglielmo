@@ -119,6 +119,7 @@ function toast(msg, t) {
 }
 function show(name) {
   $$('.screen').forEach((s) => s.classList.toggle('on', s.id === 's-' + name));
+  $('#snd').classList.toggle('hidden', name === 'game'); // in partita il pulsante è nella barra in alto
   if (name !== 'game') window.scrollTo(0, 0);
 }
 function onScreen(name) { return $('#s-' + name).classList.contains('on'); }
@@ -134,34 +135,14 @@ function setHold(cfg) {
 }
 
 /* --- suoni (sintetizzati: niente file da scaricare) --- */
-let audioCtx = null;
-function audioReady() {
-  try {
-    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
-    if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
-  } catch (e) { audioCtx = null; }
-  return audioCtx;
+// suoni: libreria comune dei giochi (lib/suoni.js), sintetizzati al momento
+const SFX_NAME = { bank: 'bankrupt', win: 'fanfare', info: 'turn' };
+function sfx(k, n) {
+  if (typeof Suoni === 'undefined') return;
+  if (k === 'ding') Suoni.play('ding', { n, gap: TILE_MS / 1000 }); // un rintocco per ogni lettera che si gira
+  else Suoni.play(SFX_NAME[k] || k, n);
+  if (k === 'win') Suoni.play('applause', { dur: 2.4 });
 }
-document.addEventListener('pointerdown', () => { if (!audioCtx || audioCtx.state !== 'running') audioReady(); }, { passive: true });
-function tone(f, at, dur, vol, type) {
-  const o = audioCtx.createOscillator(); const g = audioCtx.createGain();
-  o.type = type || 'triangle'; o.frequency.value = f;
-  const t0 = audioCtx.currentTime + at;
-  g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(vol, t0 + 0.012);
-  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-  o.connect(g); g.connect(audioCtx.destination); o.start(t0); o.stop(t0 + dur + 0.02);
-}
-const SFX = {
-  tick: () => tone(1800, 0, 0.03, 0.08, 'square'),
-  ding: (n) => { for (let i = 0; i < Math.min(n || 1, 6); i++) tone(1320, i * TILE_MS / 1000, 0.25, 0.2); },
-  ko: () => { tone(220, 0, 0.25, 0.25, 'sawtooth'); tone(165, 0.22, 0.35, 0.25, 'sawtooth'); },
-  bank: () => { [523, 415, 330, 220].forEach((f, i) => tone(f, i * 0.16, 0.22, 0.22, 'sawtooth')); },
-  win: () => { [523, 659, 784, 1047, 784, 1047].forEach((f, i) => tone(f, i * 0.12, 0.22, 0.22)); },
-  jolly: () => { [784, 988, 1175].forEach((f, i) => tone(f, i * 0.09, 0.18, 0.2)); },
-  book: () => tone(880, 0, 0.3, 0.25, 'square'),
-  info: () => tone(660, 0, 0.12, 0.15)
-};
-function sfx(k, n) { try { if (audioReady() && audioCtx.state === 'running' && SFX[k]) SFX[k](n); } catch (e) { /* audio non disponibile */ } }
 
 let wakeLock = null;
 async function keepAwake() {
@@ -336,6 +317,7 @@ function nameOf(s, id) { const p = s.players.find((x) => x.id === id); return p 
 
 function render(s) {
   const prev = V.s; V.s = s;
+  try { soundFor(prev, s); } catch (e) { /* i suoni non devono mai bloccare il gioco */ }
   if (s.phase === 'lobby') { renderLobbyState(s); return; }
   if (s.phase === 'end') { renderEnd(s); return; }
   if (!onScreen('game')) show('game');
@@ -361,6 +343,23 @@ function render(s) {
     try { if (navigator.vibrate) navigator.vibrate(120); } catch (e) { /* non supportato */ }
     if (gotTurn) sfx('info');
   }
+}
+// suoni legati ai cambi di fase. Quelli "d'ambiente" li fa lo schermo grande (o, senza TV, chi organizza);
+// i telefoni suonano per le cose loro: il proprio turno, le proprie lettere, la propria prenotazione
+function soundFor(prev, s) {
+  if (!prev) return;
+  const amb = V.tv || (V.host && !s.tvHost);
+  if (s.phase === 'lobby') {
+    if (!V.host || prev.phase !== 'lobby') return;
+    const on = (x) => x.players.filter((p) => p.on).length; const rd = (x) => x.players.filter((p) => p.on && p.ready).length;
+    if (on(s) > on(prev)) sfx('join'); else if (rd(s) > rd(prev)) sfx('ready');
+    if (s.cd && s.cd !== prev.cd) sfx('countdown', { n: s.cd });
+    return;
+  }
+  const mine = V.me && s.turn === V.me;
+  if (s.phase === 'spin' && prev.phase !== 'spin' && (amb || mine)) sfx('spin');
+  if (s.round && (!prev.round || prev.ri !== s.ri || (prev.round.sub || 0) !== (s.round.sub || 0)) && amb) sfx('go'); // manche nuova
+  if (s.rend && !prev.rend && amb) sfx('reveal');
 }
 function renderHeader(s) {
   const r = s.round;
@@ -438,7 +437,8 @@ function renderPlayers(s) {
       d = el('div', 'pl'); box.nodes.set(p.id, d);
       const av = el('div', 'av', (p.name || '?').slice(0, 1).toUpperCase()); av.style.background = avColor(p.id);
       const info = el('div', 'pi');
-      info.append(el('div', 'pn'), el('div', 'pb'), el('div', 'pt'));
+      const pm = el('div', 'pm'); pm.append(el('span', 'pbl', 'Manche'), el('span', 'pb'));
+      info.append(el('div', 'pn'), pm, el('div', 'pt'));
       d.append(av, info); box.appendChild(d);
     }
     d.className = 'pl' + (p.id === s.turn || (s.rap && s.rap.booked === p.id) ? ' turn' : '') + (p.on ? '' : ' off') + (p.id === V.me ? ' me' : '')
@@ -446,7 +446,7 @@ function renderPlayers(s) {
     const pn = d.querySelector('.pn'); pn.textContent = p.name;
     if (p.jolly) pn.appendChild(el('span', 'jl', '★'.repeat(p.jolly)));
     countTo(d.querySelector('.pb'), p.bank);
-    d.querySelector('.pt').textContent = 'Totale ' + money(p.total);
+    const pt = d.querySelector('.pt'); pt.textContent = ''; pt.append(el('span', 'ptl', 'Totale'), el('span', 'ptv', money(p.total)));
   });
 }
 const SPLASH = { tri: 'TRIPLETE!', bank: 'BANCAROTTA!', pass: 'PASSA!', jolly: 'JOLLY!', radd: 'RADDOPPIO!', sorp: 'SORPRESA!', vocali: 'SOLO VOCALI!', win: 'RISOLTO!', book: 'PRENOTATO!' };
@@ -483,6 +483,11 @@ function renderTimer(s) {
     const left = Math.max(0, end - performance.now());
     fill.style.width = (100 * left / dur) + '%';
     bar.classList.toggle('warn', left < 5000 * SPEED + 1);
+    const sec = Math.ceil(left / 1000 / SPEED);
+    if (sec >= 1 && sec <= 5 && left > 0 && (V.tv || (V.me && s.turn === V.me) || (s.rap && s.rap.booked === V.me))) {
+      const k = s.op + ':' + s.phase + ':' + sec;
+      if (V.cdKey !== k) { V.cdKey = k; sfx('countdown', { n: sec }); }
+    }
     if (left > 0) V.tf = requestAnimationFrame(tick);
   };
   tick();
@@ -658,7 +663,11 @@ function renderEnd(s) {
     const list = $('#e-list'); list.textContent = '';
     rank.slice(3).forEach((p, i) => { const r = el('div', 'rrow'); r.append(el('span', null, (i + 4) + '. ' + p.name), el('b', null, money(p.total))); list.appendChild(r); });
     $('#e-title').textContent = rank.length && rank[0].id === V.me ? 'Hai vinto!' : rank.length ? 'Ha vinto ' + rank[0].name + '!' : 'Partita finita';
-    if (rank.length && (V.tv || rank[0].id === V.me)) { confetti(); sfx('win'); }
+    const winner = rank.length && (V.tv || rank[0].id === V.me);
+    if (V.tv || V.host || winner) {
+      sfx('drumroll', { dur: 1.1 });
+      ui.once('endsnd', 1250, () => { if (winner) confetti(); sfx('fanfare'); Suoni.play('applause', { dur: 3 }); });
+    }
   }
   $('#e-again').classList.toggle('hidden', !V.host);
   $('#e-wait').classList.toggle('hidden', V.host);
@@ -684,7 +693,7 @@ function chatAdd(m, quiet) {
   if (quiet || m.id === V.me) return;
   if (onScreen('game')) {
     if (!CH.open) { CH.unread++; renderBadge(); bubble(m); }
-  } else sfx('info');
+  } else sfx('pop');
 }
 function renderChats(full) { ['l-chat', 'w-chat', 'g-chat'].forEach((id) => renderChatLog($('#' + id + ' .chatlog'), full)); }
 // aggiunge solo i messaggi nuovi; ridisegna tutto solo se la lista è ripartita da capo
@@ -829,7 +838,7 @@ $('#c-open').addEventListener('click', () => {
 
 function newState(settings) {
   return { v: 0, op: 0, game: '', phase: 'lobby', ri: -1, nRounds: 0, classics: settings.rounds, special: settings.special,
-    round: null, turn: null, slot: null, mult: 1, wheel: { a: 0, sp: null }, msg: null, rap: null, rend: null, end: null, cd: 0 };
+    round: null, turn: null, slot: null, mult: 1, wheel: { a: 0, sp: null }, msg: null, rap: null, rend: null, end: null, cd: 0, tvHost: !!settings.tv };
 }
 function newHost(settings) {
   return { settings, code: null, peer: null, peerOpenAt: 0, keepCode: false, players: new Map(), S: newState(settings),
@@ -1828,6 +1837,7 @@ function onPlayerMsg(m) {
 
 /* ================================================================ 8. avvio */
 (function init() {
+  if (typeof Suoni !== 'undefined') { Suoni.button($('#snd')); Suoni.button($('#g-snd')); } else { $('#snd').classList.add('hidden'); $('#g-snd').classList.add('hidden'); }
   drawWheel($('#logo-wheel'), true, 46, false);
   drawWheel($('#wheel-rot'), true, 100, true, 1); V.special = '1:1';
   drawBulbs($('#bulbs'), 106, 24); drawBulbs($('#logo-bulbs'), 49, 16);

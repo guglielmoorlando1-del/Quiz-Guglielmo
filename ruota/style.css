@@ -442,7 +442,8 @@ body.tv .bub { font-size: 22px; padding: 10px 16px; }
   .players { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
   .players::-webkit-scrollbar { display: none; }
   .pl { flex: 0 0 auto; min-width: 104px; max-width: 150px; }
-  .pt { display: none; }
+  .pbl { font-size: 8px; letter-spacing: .2px; }
+  .pm { gap: 3px; }
   .used i { font-size: 11px; width: 18px; }
   .msg { font-size: 15px; }
   .key { padding: 10px 0; }
@@ -457,3 +458,18 @@ body.tv .bub { font-size: 22px; padding: 10px 16px; }
 .hold.banner .holdico { flex: none; } .hold.banner .holdico i { width: 6px; height: 18px; }
 .hold.banner h3 { font-size: 16px; } .hold.banner p { font-size: 13px; }
 #s-wait { padding-bottom: 110px; }
+
+/* in ogni casella del giocatore: euro della manche in grande, totale della partita sotto */
+.pm { display: flex; align-items: baseline; gap: 5px; min-width: 0; }
+.pbl, .ptl { font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .4px; color: var(--muted); }
+.pt { display: flex; align-items: baseline; gap: 4px; }
+.ptv { font-weight: 800; color: #fff; font-variant-numeric: tabular-nums; }
+body.tv .pbl, body.tv .ptl { font-size: 14px; }
+@media (max-width: 899px) and (max-height: 760px) and (orientation: portrait) {
+  .ptl { font-size: 9px; } .pt { font-size: 10px; }
+}
+
+/* pulsante dei suoni */
+.sndfix { position: fixed; z-index: 40; top: max(10px, env(safe-area-inset-top)); right: 12px; width: 42px; height: 42px; border-radius: 12px; background: rgba(20, 20, 60, .8); border: 1px solid rgba(255, 255, 255, .18); color: #fff; font-size: 19px; }
+.pb, .ptv { white-space: nowrap; }
+.pm { flex-wrap: nowrap; }

@@ -308,3 +308,6 @@ body.tv .bub { font-size: 22px; padding: 10px 16px; }
 .vote.save { color: #a6f5d2; }
 .vote.save.on { background: var(--ok); border-color: var(--ok); color: #042417; }
 .sct small { display: block; font-size: 12px; font-weight: 700; color: var(--ko); }
+
+/* pulsante dei suoni */
+.sndfix { position: fixed; z-index: 40; top: max(10px, env(safe-area-inset-top)); right: 12px; width: 42px; height: 42px; border-radius: 12px; background: #1b3263cc; border: 1px solid var(--line); font-size: 19px; }

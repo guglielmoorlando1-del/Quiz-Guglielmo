@@ -19,6 +19,7 @@
 </head>
 <body>
 <div id="app">
+  <button id="snd" class="sndfix" aria-label="Spegni i suoni">🔊</button>
 
   <!-- HOME -->
   <section class="screen" id="s-home">
@@ -63,9 +64,16 @@
         <label class="lbl" for="c-name">Il tuo nome</label>
         <input id="c-name" maxlength="14" placeholder="Come ti chiami?" autocomplete="off">
       </div>
-      <span class="lbl" id="c-cats-l">Categorie <small id="c-catn"></small></span>
+      <span class="lbl" id="c-mode-l">Categorie</span>
+      <div class="seg" id="c-mode" role="group" aria-labelledby="c-mode-l">
+        <button data-v="pick" aria-pressed="false">Le scelgo io</button><button data-v="random" aria-pressed="false">10 a caso, diverse a ogni turno</button>
+      </div>
+      <div id="c-pickwrap" class="field">
+      <span class="lbl" id="c-cats-l">Le categorie <small id="c-catn"></small></span>
       <div class="chips" id="c-cats" role="group" aria-labelledby="c-cats-l"></div>
       <div class="row addcat"><input id="c-newcat" maxlength="22" placeholder="Aggiungi una categoria tua…" autocomplete="off"><button class="small" id="c-addcat" type="button">Aggiungi</button></div>
+      </div>
+      <p class="hint hidden" id="c-randhint">A ogni turno escono 10 categorie diverse tra tutte quelle disponibili: si scoprono insieme alla lettera.</p>
       <span class="lbl" id="c-rounds-l">Turni (lettere)</span>
       <div class="seg" id="c-rounds" role="group" aria-labelledby="c-rounds-l">
         <button data-v="3" aria-pressed="false">3</button><button data-v="5" aria-pressed="false">5</button><button data-v="8" aria-pressed="false">8</button><button data-v="10" aria-pressed="false">10</button><button data-v="15" aria-pressed="false">15</button>
@@ -150,6 +158,7 @@
     <header class="gbar">
       <span id="g-round" class="pill"></span>
       <span class="gletter" id="g-letter" aria-label="Lettera del turno"></span>
+      <button id="g-snd" class="quit" aria-label="Spegni i suoni">🔊</button>
       <button id="g-chatbtn" class="quit chatbtn" aria-label="Chat">💬<span id="g-chatn" class="badge hidden"></span></button>
       <button id="g-quit" class="quit" aria-label="Esci">✕</button>
     </header>
@@ -227,6 +236,7 @@
 </div>
 
 <script src="lib/peerjs.min.js" defer></script>
+<script src="lib/suoni.js" defer></script>
 <script src="lib/ponte.js" defer></script>
 <script src="app.js" defer></script>
 </body>

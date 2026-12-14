@@ -324,3 +324,6 @@ body.tv .pod.p1 .blk { height: 200px; } body.tv .pod.p2 .blk { height: 150px; } 
 #s-game.fit2 .opt { padding: 8px 10px; min-height: 44px; font-size: clamp(14px, 3.8vw, 18px); }
 #s-game.fit2 .qwrap { min-height: 0; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; } }
+
+/* pulsante dei suoni */
+.sndfix { position: fixed; z-index: 40; top: max(10px, env(safe-area-inset-top)); right: 12px; width: 42px; height: 42px; border-radius: 12px; background: rgba(20, 30, 60, .8); border: 1px solid rgba(255, 255, 255, .18); color: #fff; font-size: 19px; }

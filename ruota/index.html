@@ -27,6 +27,7 @@
           </defs>
 </svg>
 <div id="app">
+  <button id="snd" class="sndfix" aria-label="Spegni i suoni">🔊</button>
 
   <!-- HOME -->
   <section class="screen" id="s-home">
@@ -159,6 +160,7 @@
     <header class="gbar">
       <span id="g-round" class="pill"></span>
       <span id="g-cat" class="cat"></span>
+      <button id="g-snd" class="quit" aria-label="Spegni i suoni">🔊</button>
       <button id="g-chatbtn" class="quit chatbtn" aria-label="Chat">💬<span id="g-chatn" class="badge hidden"></span></button>
       <button id="g-quit" class="quit" aria-label="Esci">✕</button>
     </header>
@@ -243,6 +245,7 @@
 </div>
 
 <script src="lib/peerjs.min.js" defer></script>
+<script src="lib/suoni.js" defer></script>
 <script src="lib/ponte.js" defer></script>
 <script src="app.js" defer></script>
 </body>

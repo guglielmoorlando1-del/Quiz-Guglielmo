@@ -19,6 +19,7 @@
 </head>
 <body>
 <div id="app">
+  <button id="snd" class="sndfix" aria-label="Spegni i suoni">🔊</button>
 
   <!-- HOME -->
   <section class="screen" id="s-home">
@@ -185,6 +186,7 @@
   <section class="screen" id="s-game">
     <div class="ghead">
       <button class="quit" id="g-quit" aria-label="Esci">✕</button>
+      <button class="quit" id="g-snd" aria-label="Spegni i suoni">🔊</button>
       <span id="g-num"></span>
       <span id="g-cat" class="cat"></span>
       <span id="g-score" class="myscore"></span>
@@ -290,6 +292,7 @@
 </div>
 
 <script src="lib/peerjs.min.js" defer></script>
+<script src="lib/suoni.js" defer></script>
 <script src="lib/ponte.js" defer></script>
 <script src="app.js" defer></script>
 </body>

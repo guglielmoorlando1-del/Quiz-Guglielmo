@@ -12,6 +12,7 @@ var Ponte = (() => { // var: si può caricare più volte nella stessa pagina (te
   const TAG = 'ponte-v1';
   const HELLO_MS = 1500;
   const SILENT_MS = 4000;
+  const FIRST_DATA_MS = 8000;
   const HOOKS = new WeakMap();
   const key = (remote, cid) => remote + '|' + cid;
 
@@ -67,7 +68,7 @@ var Ponte = (() => { // var: si può caricare più volte nella stessa pagina (te
       if (c) c.lastIn = Date.now();
       switch (p.k) {
         case 'd': // dati
-          if (c && c.open) c._emit('data', p.d);
+          if (c && c.open) { c.gotData = true; c._emit('data', p.d); }
           else if (!c) raw(peer, src, { k: 'bye', c: p.c }); // collegamento che non conosco più (pagina ricaricata): l'altro si ricollega
           break;
         case 'hi': { // chi gioca chiede il collegamento (arriva a chi organizza)
@@ -83,7 +84,12 @@ var Ponte = (() => { // var: si può caricare più volte nella stessa pagina (te
           break;
         }
         case 'ok': // collegamento accettato
-          if (c && !c.open && !c._closed) { c.open = true; c._emit('open'); }
+          if (c && !c.open && !c._closed) {
+            c.open = true; c._emit('open');
+            // la risposta di benvenuto deve arrivare presto: se il primo messaggio si è perso (chi organizza si stava
+            // ricollegando al servizio) chiudo e il gioco si ricollega da capo, invece di restare in attesa
+            setTimeout(() => { if (c.open && !c.gotData) c.close(); }, FIRST_DATA_MS);
+          }
           break;
         case 'bye':
           if (c) c._end();

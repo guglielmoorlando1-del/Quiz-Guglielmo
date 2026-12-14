@@ -99,6 +99,7 @@ function toast(msg, t) {
 }
 function show(name) {
   $$('.screen').forEach((s) => s.classList.toggle('on', s.id === 's-' + name));
+  $('#snd').classList.toggle('hidden', name === 'game'); // in partita il pulsante è nella barra in alto
   if (name !== 'game') window.scrollTo(0, 0);
 }
 function onScreen(name) { return $('#s-' + name).classList.contains('on'); }
@@ -114,31 +115,8 @@ function setHold(cfg) {
 }
 
 /* --- suoni (sintetizzati: niente file da scaricare) --- */
-let audioCtx = null;
-function audioReady() {
-  try {
-    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
-    if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
-  } catch (e) { audioCtx = null; }
-  return audioCtx;
-}
-document.addEventListener('pointerdown', () => { if (!audioCtx || audioCtx.state !== 'running') audioReady(); }, { passive: true });
-function tone(f, at, dur, vol, type) {
-  const o = audioCtx.createOscillator(); const g = audioCtx.createGain();
-  o.type = type || 'triangle'; o.frequency.value = f;
-  const t0 = audioCtx.currentTime + at;
-  g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(vol, t0 + 0.012);
-  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-  o.connect(g); g.connect(audioCtx.destination); o.start(t0); o.stop(t0 + dur + 0.02);
-}
-const SFX = {
-  tick: () => tone(1500, 0, 0.03, 0.06, 'square'),
-  ding: () => { tone(988, 0, 0.18, 0.2); tone(1319, 0.12, 0.3, 0.2); },
-  stop: () => { tone(880, 0, 0.12, 0.25, 'square'); tone(660, 0.13, 0.12, 0.25, 'square'); tone(440, 0.26, 0.35, 0.25, 'square'); },
-  win: () => { [523, 659, 784, 1047, 784, 1047].forEach((f, i) => tone(f, i * 0.12, 0.22, 0.22)); },
-  info: () => tone(660, 0, 0.12, 0.15)
-};
-function sfx(k, n) { try { if (audioReady() && audioCtx.state === 'running' && SFX[k]) SFX[k](n); } catch (e) { /* audio non disponibile */ } }
+// suoni: libreria comune dei giochi (lib/suoni.js), sintetizzati al momento
+function sfx(k, o) { if (typeof Suoni !== 'undefined') Suoni.play(k, o); }
 
 let wakeLock = null;
 async function keepAwake() {
@@ -314,6 +292,7 @@ function pts(n) { return n + (n === 1 ? ' punto' : ' punti'); }
 
 function render(s) {
   const prev = V.s; V.s = s;
+  try { soundFor(prev, s); } catch (e) { /* i suoni non devono mai bloccare il gioco */ }
   if (s.phase === 'lobby') { renderLobbyState(s); return; }
   if (s.phase === 'end') { renderEnd(s); return; }
   if (!onScreen('game')) show('game');
@@ -341,7 +320,7 @@ function renderMsg(s) {
     const first = !V.msgId; V.msgId = m.id;
     if (first) return;
     if (m.x) splash(m.x, m.who && m.who !== V.me ? nameOf(s, m.who) : '');
-    if (m.x === 'stop' || m.x === 'tempo') sfx('stop'); else if (m.k === 'ok') sfx('ding');
+    if (m.x === 'stop') { sfx('stop'); try { if (!V.tv && navigator.vibrate) navigator.vibrate([120, 60, 120]); } catch (e) { /* non supportato */ } }
   }
 }
 function renderTimer(s) {
@@ -354,11 +333,51 @@ function renderTimer(s) {
     const left = Math.max(0, end - performance.now());
     fill.style.width = (100 * left / dur) + '%';
     bar.classList.toggle('warn', left < 10000 * SPEED + 1);
+    const sec = Math.ceil(left / 1000 / SPEED);
     const sb = $('#w-stopbar b');
-    if (sb) sb.textContent = Math.ceil(left / 1000 / SPEED);
+    if (sb) sb.textContent = sec;
+    // ultimi 10 secondi (e i 10 secondi dopo lo STOP): un bip al secondo, più acuto negli ultimi 3
+    if ((s.phase === 'write' || s.phase === 'stop') && sec >= 1 && sec <= 10 && ambient(s)) {
+      const k = s.game + ':' + s.ri + ':' + s.phase + ':' + sec;
+      if (V.cdKey !== k && left > 0) { V.cdKey = k; sfx('countdown', { n: sec }); }
+    }
     if (left > 0) V.tf = requestAnimationFrame(tick);
   };
   tick();
+}
+// suoni legati ai cambi di fase: ogni dispositivo (TV o telefono) suona per conto suo, guardando lo stato che riceve
+// I suoni "d'ambiente" (fasi, conti alla rovescia, estrazione, finale) li fa lo schermo grande o, senza TV, chi organizza:
+// così in una stanza con tanti telefoni non suonano tutti insieme. I telefoni suonano per le cose loro.
+function ambient(s) { return V.tv || (V.host && !s.tvHost); }
+function soundFor(prev, s) {
+  if (!prev || (prev.game !== s.game && s.phase !== 'lobby' && prev.phase !== 'lobby')) return; // primo stato dopo un rientro: niente raffiche
+  const amb = ambient(s);
+  if (s.phase === 'lobby') {
+    if (!V.host) return;
+    const on = (x) => (x ? x.players.filter((p) => p.on).length : 0);
+    const rd = (x) => (x ? x.players.filter((p) => p.on && p.ready).length : 0);
+    if (prev.phase === 'lobby' && on(s) > on(prev)) sfx('join');
+    else if (prev.phase === 'lobby' && rd(s) > rd(prev)) sfx('ready');
+    if (s.cd && s.cd !== prev.cd) sfx('countdown', { n: s.cd });
+    return;
+  }
+  if (s.phase === prev.phase && s.ri === prev.ri) return;
+  const me = meIn(s);
+  switch (s.phase) {
+    case 'letter': if (amb) sfx('whoosh'); break;
+    case 'write': if (amb) sfx('go'); break;
+    case 'collect': if (amb && (prev.phase === 'write' || prev.phase === 'stop')) sfx('buzzer'); break;
+    case 'review': if (amb) sfx('whoosh'); else if (me) sfx('pop'); break;
+    case 'score': {
+      if (amb) sfx('reveal');
+      const mine = me && s.pts && s.pts[V.me] ? Object.values(s.pts[V.me]).reduce((a, b) => a + b, 0) : 0;
+      const best = Math.max(0, ...s.players.map((p) => p.rt || 0));
+      if (mine) ui.once('scoresnd', amb ? 800 : 0, () => sfx(mine === best ? 'turn' : 'coins', { n: Math.round(mine / 10) }));
+      else if (amb && best) ui.once('scoresnd', 800, () => sfx('score', { n: 8 }));
+      break;
+    }
+    default: break;
+  }
 }
 const SPLASH = { stop: 'STOP!', tempo: 'TEMPO!' };
 function splash(x, sub) {
@@ -372,7 +391,7 @@ function splash(x, sub) {
 /* --- estrazione della lettera: le lettere scorrono veloci e si fermano su quella del turno --- */
 function renderLetter(s) {
   $('#lt-k').textContent = 'Turno ' + (s.ri + 1) + ' di ' + s.nRounds;
-  $('#lt-c').textContent = s.cats.join(' · ');
+  $('#lt-c').textContent = (s.rnd ? 'Categorie di questo turno: ' : '') + s.cats.join(' · ');
   const key = s.game + ':' + s.ri;
   if (V.rollKey === key) return;
   V.rollKey = key;
@@ -381,9 +400,9 @@ function renderLetter(s) {
   const until = performance.now() + Math.max(0, ms(3800) - 900 - (s.ago || 0));
   const pool = LETTERS.split('');
   V.rollT = setInterval(() => {
-    if (performance.now() >= until) { clearInterval(V.rollT); box.textContent = s.letter; box.classList.add('done'); sfx('ding'); return; }
+    if (performance.now() >= until) { clearInterval(V.rollT); box.textContent = s.letter; box.classList.add('done'); if (ambient(s)) sfx('letter'); return; }
     box.textContent = pool[rnd(pool.length)];
-    if (V.tv || V.me) sfx('tick');
+    if (ambient(s)) sfx('roll');
   }, 90);
 }
 
@@ -442,9 +461,11 @@ function checkInputs(s) {
   $('#b-stop').disabled = !all || s.phase !== 'write';
   return all;
 }
-function onAnswerInput() {
+function onAnswerInput(e) {
   const s = V.s; if (!s) return;
+  const row = e && e.target && e.target.parentNode; const was = row && row.classList.contains('ok');
   checkInputs(s);
+  if (row && !was && row.classList.contains('ok')) sfx('blip');
   store.set(KEY.draft, { g: s.game, r: s.ri, a: myAnswers() });
   if (H) sendDraft(false); else ui.once('draft', 450, () => sendDraft(false));
 }
@@ -548,6 +569,7 @@ function myVote(s, pid, cat) {
 function castVote(pid, cat, on) {
   const s = V.s; if (!s) return;
   const m = { g: s.game, r: s.ri, pid, cat, on };
+  sfx(on ? (judge(s, pid, cat).save ? 'save' : 'vote') : 'click');
   if (H) { hostVote(H.players.get('host'), m); return; }
   if (!P) return;
   if (!P.votes || P.votes.k !== roundKey(s)) P.votes = { k: roundKey(s), m: {} };
@@ -557,6 +579,7 @@ function castVote(pid, cat, on) {
 }
 $('#b-done').addEventListener('click', () => {
   const s = V.s; if (!s || s.phase !== 'review') return;
+  sfx('click');
   if (H) { hostDone(H.players.get('host'), { g: s.game, r: s.ri }); return; }
   if (!P) return;
   P.doneR = roundKey(s);
@@ -625,7 +648,7 @@ function setReadyLabel(btn, ready) {
   if (ready) btn.appendChild(el('small', null, 'tocca per annullare'));
 }
 function renderLobbyState(s) {
-  const cats = 'Categorie: ' + s.cats.join(', ') + ' · ' + plural(s.nRounds, 'turno', 'turni');
+  const cats = (s.rnd ? 'Categorie: 10 a caso, diverse a ogni turno' : 'Categorie: ' + s.cats.join(', ')) + ' · ' + plural(s.nRounds, 'turno', 'turni');
   if (V.host) { $('#l-cats').textContent = cats; renderLobby(s); if (!onScreen('lobby')) show('lobby'); return; }
   if (!onScreen('wait')) show('wait');
   const me = meIn(s);
@@ -661,7 +684,9 @@ function renderEnd(s) {
     const list = $('#e-list'); list.textContent = '';
     rank.slice(3).forEach((p, i) => { const r = el('div', 'rrow' + (p.id === V.me ? ' me' : '')); r.append(el('span', null, (i + 4) + '. ' + p.name), el('b', null, pts(p.total))); list.appendChild(r); });
     $('#e-title').textContent = rank.length && rank[0].id === V.me ? 'Hai vinto!' : rank.length ? 'Ha vinto ' + rank[0].name + '!' : 'Partita finita';
-    if (rank.length && (V.tv || rank[0].id === V.me)) { confetti(); sfx('win'); }
+    const winner = rank.length && (V.tv || rank[0].id === V.me);
+    if (ambient(s)) { sfx('drumroll', { dur: 1.1 }); ui.once('endsnd', 1250, () => { if (winner) confetti(); sfx('fanfare'); sfx('applause', { dur: 3 }); }); }
+    else if (winner) { confetti(); sfx('fanfare'); }
   }
   $('#e-again').classList.toggle('hidden', !V.host);
   $('#e-wait').classList.toggle('hidden', V.host);
@@ -706,7 +731,7 @@ function chatAdd(m, quiet) {
   if (quiet || m.id === V.me) return;
   if (onScreen('game')) {
     if (!CH.open) { CH.unread++; renderBadge(); bubble(m); }
-  } else sfx('info');
+  } else sfx('pop');
 }
 function renderChats(full) { ['l-chat', 'w-chat', 'g-chat'].forEach((id) => renderChatLog($('#' + id + ' .chatlog'), full)); }
 // aggiunge solo i messaggi nuovi; ridisegna tutto solo se la lista è ripartita da capo
@@ -780,14 +805,20 @@ let CATS_MINE = [];
 function prepareCreate() {
   const o = store.get(KEY.opts, {});
   setSeg('c-screen', o.dev === devType() && o.screen ? o.screen : (devType() === 'phone' ? 'play' : 'tv'));
-  setSeg('c-rounds', String(o.rounds || 5)); setSeg('c-time', String(o.time || 120)); setSeg('c-hard', o.hard ? '1' : '0');
+  setSeg('c-rounds', String(o.rounds || 5)); setSeg('c-time', String(o.time || 120)); setSeg('c-hard', o.hard ? '1' : '0'); setSeg('c-mode', o.random ? 'random' : 'pick');
   CATS_MINE = Array.isArray(o.mine) ? o.mine.map((c) => clean(c, 22)).filter(Boolean).slice(0, 12) : [];
   CATS_PICK = Array.isArray(o.cats) ? o.cats.filter((c) => CATS_ALL.includes(c) || CATS_MINE.includes(c)) : [];
   if (CATS_PICK.length < CATS_MIN) CATS_PICK = CATS_DEFAULT.slice();
   $('#c-name').value = store.get(KEY.name, '');
   renderCatChips();
   updateScreenHint();
+  updateCatMode();
 }
+function updateCatMode() {
+  const rnd = segValue('c-mode') === 'random';
+  $('#c-pickwrap').classList.toggle('hidden', rnd); $('#c-randhint').classList.toggle('hidden', !rnd);
+}
+$('#c-mode').addEventListener('change', updateCatMode);
 function renderCatChips() {
   const box = $('#c-cats'); box.textContent = '';
   CATS_ALL.concat(CATS_MINE).forEach((c) => {
@@ -831,15 +862,15 @@ $('#c-open').addEventListener('click', () => {
   const tv = segValue('c-screen') === 'tv';
   const name = cleanName($('#c-name').value);
   if (!tv && !name) { toast('Scrivi il tuo nome'); return; }
-  const settings = { tv, rounds: +segValue('c-rounds') || 5, time: +segValue('c-time') || 120, hard: segValue('c-hard') === '1', cats: CATS_PICK.slice(0, CATS_MAX), hostName: name };
-  store.set(KEY.opts, { dev: devType(), screen: tv ? 'tv' : 'play', rounds: settings.rounds, time: settings.time, hard: settings.hard ? 1 : 0, cats: settings.cats, mine: CATS_MINE });
+  const settings = { tv, rounds: +segValue('c-rounds') || 5, time: +segValue('c-time') || 120, hard: segValue('c-hard') === '1', random: segValue('c-mode') === 'random', cats: CATS_PICK.slice(0, CATS_MAX), hostName: name };
+  store.set(KEY.opts, { dev: devType(), screen: tv ? 'tv' : 'play', rounds: settings.rounds, time: settings.time, hard: settings.hard ? 1 : 0, random: settings.random ? 1 : 0, cats: settings.cats, mine: CATS_MINE });
   if (name) store.set(KEY.name, name);
   openRoom(settings);
 });
 
 function newState(settings) {
-  return { v: 0, op: 0, game: '', phase: 'lobby', ri: -1, nRounds: settings.rounds, cats: settings.cats.slice(), letter: '', stopBy: null,
-    prog: {}, fin: [], ans: {}, auto: {}, votes: {}, done: [], dict: true, pts: null, msg: null, end: null, cd: 0 };
+  return { v: 0, op: 0, game: '', phase: 'lobby', ri: -1, nRounds: settings.rounds, rnd: !!settings.random, cats: settings.random ? randomCats([]) : settings.cats.slice(), letter: '', stopBy: null,
+    prog: {}, fin: [], ans: {}, auto: {}, votes: {}, done: [], dict: true, pts: null, msg: null, end: null, cd: 0, tvHost: !!settings.tv };
 }
 function newHost(settings) {
   return { settings, code: null, peer: null, peerOpenAt: 0, keepCode: false, players: new Map(), S: newState(settings),
@@ -856,6 +887,18 @@ function openRoom(settings) {
   startPeer();
   startHostTimers();
   saveHost(true);
+}
+
+// categorie casuali: 10 tra tutte quelle disponibili, nell'ordine dell'elenco; mai lo stesso gruppo del turno prima
+const RANDOM_N = 10;
+function randomCats(prev) {
+  for (let t = 0; t < 5; t++) {
+    const pool = CATS_ALL.slice();
+    for (let i = pool.length - 1; i > 0; i--) { const j = rnd(i + 1); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+    const pick = pool.slice(0, RANDOM_N).sort((a, b) => CATS_ALL.indexOf(a) - CATS_ALL.indexOf(b));
+    if (pick.join() !== (prev || []).join()) return pick;
+  }
+  return CATS_ALL.slice(0, RANDOM_N);
 }
 function hostScreens() {
   viewReset();
@@ -1002,6 +1045,7 @@ function nextRound() {
   if (S.ri + 1 >= S.nRounds) { endGame(); return; }
   S.ri++;
   Object.assign(S, { letter: pickLetter(), stopBy: null, prog: {}, fin: [], ans: {}, auto: {}, votes: {}, done: [], pts: null });
+  if (H.settings.random) S.cats = randomCats(S.cats); // categorie nuove a ogni turno
   H.ans = {};
   H.players.forEach((p) => { p.rt = 0; });
   store.del(KEY.draft);
@@ -1707,6 +1751,7 @@ function onPlayerMsg(m) {
 
 /* ================================================================ 7. avvio */
 (function init() {
+  if (typeof Suoni !== 'undefined') { Suoni.button($('#snd')); Suoni.button($('#g-snd')); } else { $('#snd').classList.add('hidden'); $('#g-snd').classList.add('hidden'); }
   const code = QS.get('p');
   const mark = tabMark.get();
   const hs = store.get(KEY.host, null);

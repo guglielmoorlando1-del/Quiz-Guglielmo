@@ -117,36 +117,16 @@ function toast(msg, ms) {
 }
 function show(name) {
   $$('.screen').forEach((s) => s.classList.toggle('on', s.id === 's-' + name));
+  $('#snd').classList.toggle('hidden', name === 'game'); // in partita il pulsante è in alto accanto all'uscita
   window.scrollTo(0, 0);
   if (name === 'home' && !ALL) loadBank(); // si riprova da solo quando serve davvero
   if (name === 'game') fitGame();
 }
 function onScreen(name) { return $('#s-' + name).classList.contains('on'); }
 
-let audioCtx = null;
-// i browser fanno suonare solo dopo un tocco: preparo l'audio al primo tocco sulla pagina
-function audioReady() {
-  try {
-    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
-    if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
-  } catch (e) { audioCtx = null; }
-  return audioCtx;
-}
-document.addEventListener('pointerdown', () => { if (!audioCtx || audioCtx.state !== 'running') audioReady(); }, { passive: true });
-function beep(kind) {
-  try {
-    if (!audioReady() || audioCtx.state !== 'running') return;
-    const notes = kind === 'ok' ? [660, 880] : kind === 'ko' ? [260, 190] : [520];
-    notes.forEach((f, i) => {
-      const o = audioCtx.createOscillator(); const g = audioCtx.createGain();
-      o.frequency.value = f; o.type = 'triangle';
-      const t0 = audioCtx.currentTime + i * 0.13;
-      g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.25, t0 + 0.02);
-      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.2);
-      o.connect(g); g.connect(audioCtx.destination); o.start(t0); o.stop(t0 + 0.22);
-    });
-  } catch (e) { /* audio non disponibile */ }
-}
+// suoni: libreria comune dei giochi (lib/suoni.js), sintetizzati al momento
+function sfx(k, o) { if (typeof Suoni !== 'undefined') Suoni.play(k, o); }
+function beep(kind) { sfx(kind === 'ok' ? 'ok' : kind === 'ko' ? 'ko' : 'blip'); }
 // schermo sempre acceso durante la partita (e solo durante: finita la partita il telefono torna a spegnersi da solo)
 let wakeLock = null;
 async function keepAwake() {
@@ -355,6 +335,7 @@ function showIntro(n, total, cat) {
   ['#g-in-bar', '#g-in-n', '#g-in-cat'].forEach((x) => { const e = $(x); e.style.animation = 'none'; void e.offsetWidth; e.style.animation = ''; });
   $('#g-in-bar').style.animationDuration = INTRO_MS + 'ms';
   $('#g-intro').classList.remove('hidden');
+  if (H) sfx('whoosh'); // i suoni "d'ambiente" li fa solo lo schermo di chi organizza
   ui.once('intro', INTRO_MS + 1500, hideIntro); // sicurezza se la domanda tarda ad arrivare
   show('game');
 }
@@ -381,7 +362,7 @@ function renderQuestion(q, mode, timing, onPick) {
     b.type = 'button';
     b.append(el('span', 'k', LETTERS[i]), el('span', 't', q.opts ? q.opts[i] : ''));
     if (mode === 'tv') b.disabled = true;
-    else b.addEventListener('click', () => { if (!optLocked && onPick(i) !== false) markPicked(i); }); // onPick → false: tocco rifiutato
+    else b.addEventListener('click', () => { if (!optLocked && onPick(i) !== false) { markPicked(i); sfx('click'); } }); // onPick → false: tocco rifiutato
     box.appendChild(b);
   }
   if (Number.isInteger(q.picked)) markPicked(q.picked);
@@ -429,7 +410,11 @@ function startCountdown(left, dur, onZero) {
     const rem = Math.max(0, Math.min(dur, left()));
     bar.style.transform = 'scaleX(' + (rem / dur) + ')';
     const s = Math.ceil(rem / 1000);
-    if (s !== lastS) { secs.textContent = s; lastS = s; timer.classList.toggle('warn', s <= 5 && rem > 0); }
+    if (s !== lastS) {
+      if (H && lastS !== null && s <= 5 && s > 0 && rem > 0) sfx('countdown', { n: s }); // ultimi 5 secondi
+      if (H && lastS !== null && lastS > 0 && s === 0) sfx('buzzer');
+      secs.textContent = s; lastS = s; timer.classList.toggle('warn', s <= 5 && rem > 0);
+    }
     if (rem <= 0) { if (!fired && onZero) { fired = true; onZero(); } return; }
     cdFrame = requestAnimationFrame(step);
   };
@@ -459,6 +444,7 @@ function showReveal(msg, myId, withControls) {
     if (mine && mine.c === i && i !== msg.correct) o.classList.add('picked');
   });
   const box = $('#g-reveal'); box.textContent = '';
+  if (H && !msg.again && showReveal.played !== msg) { showReveal.played = msg; sfx('letter'); }
   if (mine) {
     const text = mine.ok ? 'Esatto! +' + fmt(mine.pts) : mine.c === null ? 'Tempo scaduto' : 'Sbagliato';
     box.appendChild(el('div', 'feedback big-fb ' + (mine.ok ? 'ok' : 'ko'), text));
@@ -518,7 +504,9 @@ function showEnd(msg, myId, savedText, canRematch) {
   });
   $('#e-saved').textContent = savedText || '';
   $('#e-again').classList.toggle('hidden', !canRematch);
-  if (myId && r.length && r[0].id === myId) beep('ok');
+  const iWon = !!(myId && r.length && r[0].id === myId);
+  if (H && showEnd.played !== msg) { showEnd.played = msg; sfx('drumroll', { dur: 1 }); ui.once('endsnd', 1150, () => { sfx('fanfare'); sfx('applause', { dur: 3 }); }); }
+  else if (iWon && !H) sfx('fanfare');
   show('end');
   confetti();
 }
@@ -818,7 +806,7 @@ function hostJoin(conn, msg) {
   sendTo(p, { t: 'welcome', id: p.id, name: p.name, team: p.team, teams: H.settings.teams, chat: H.chat, ph: H.phase, n: H.qi, hold: holdReason() });
   if (H.phase !== 'lobby') sendState(p);
   afterPlayersChange();
-  if (isNew && H.phase === 'lobby') toast(p.name + ' è nella sala');
+  if (isNew && H.phase === 'lobby') { toast(p.name + ' è nella sala'); sfx('join'); }
   if (H.hold) holdTick();
   saveHost(true);
 }
@@ -905,7 +893,7 @@ function pushChat(m) {
   H.chat.push(m); if (H.chat.length > 60) H.chat.shift();
   broadcast({ t: 'chat', m });
   renderChat('l-chat', H.chat, 'host');
-  if (m.id !== 'host' && H.phase === 'lobby') beep();
+  if (m.id !== 'host' && H.phase === 'lobby') sfx('pop');
   saveHost();
 }
 function hostChat(fromId, text) {
@@ -1593,7 +1581,7 @@ function onPlayerMsg(m) {
       break;
     case 'countdown': {
       const info = $('#w-readyinfo');
-      if (m.s >= 0) { P.counting = true; info.textContent = 'Tutti pronti! Si parte tra ' + m.s + '…'; info.className = 'readyinfo go'; if (m.s <= 3) beep(); }
+      if (m.s >= 0) { P.counting = true; info.textContent = 'Tutti pronti! Si parte tra ' + m.s + '…'; info.className = 'readyinfo go'; if (m.s <= 3) sfx('countdown', { n: m.s }); }
       else { P.counting = false; info.textContent = 'Partenza annullata: qualcuno non è più pronto'; info.className = 'readyinfo'; }
       break;
     }
@@ -1601,7 +1589,7 @@ function onPlayerMsg(m) {
       const cm = sanitizeMsg(m.m); if (!cm) break;
       P.chat.push(cm); if (P.chat.length > 60) P.chat.shift();
       renderChat('w-chat', P.chat, P.id);
-      if (cm.id !== P.id && onScreen('wait')) beep();
+      if (cm.id !== P.id && onScreen('wait')) sfx('pop');
       break;
     }
     case 'start':
@@ -1841,6 +1829,7 @@ $('#r-delete').addEventListener('click', () => {
 
 /* ================================================================ 12. avvio */
 (function init() {
+  if (typeof Suoni !== 'undefined') { Suoni.button($('#snd')); Suoni.button($('#g-snd')); } else { $('#snd').classList.add('hidden'); $('#g-snd').classList.add('hidden'); }
   migrateSeen();
   const code = new URLSearchParams(location.search).get('p');
   const mark = tabMark.get();
