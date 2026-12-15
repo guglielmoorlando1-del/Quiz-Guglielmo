@@ -36,7 +36,7 @@ const STALE_MS = 30000;     // canale aperto ma muto da 30 s: lo considero morto
 const WAIT_MS = 8000;       // al ritorno dell'organizzatore aspetto al massimo 8 s chi si sta ricollegando
 const LOST_MS = 5000;       // nessun giocatore si fa sentire da 5 s: è caduta la rete di chi organizza, metto in pausa
 const NET_MAX_MS = 60000;   // ...ma se dopo un minuto non è rientrato nessuno, la partita riparte comunque
-const FIND_MS = 15000;      // primo ingresso: continuo a cercare la partita per 15 s
+const FIND_MS = 90000;      // primo ingresso: cerco la partita fino a 90 s (chi l'ha creata può essere uscito un attimo dalla pagina)
 const KEEP_MS = 30 * 60000; // una partita lasciata aperta si può riprendere per 30 minuti
 const KEY = { groups: 'sq_groups', train: 'sq_train', trainUsed: 'sq_train_used', name: 'sq_name', cats: 'sq_cats',
   level: 'sq_level', pid: 'sq_pid', host: 'sq_host', join: 'sq_join', seen: 'sq_seen', seenN: 'sq_seen_n', seenV: 'sq_seen_v' };
@@ -665,7 +665,7 @@ function startPeer(code) {
     if (!H || H.peer !== peer) return;
     H.peerOpenAt = Date.now();
     $('#l-code').textContent = H.code;
-    $('#l-status').textContent = 'Pronto. Aspetto i giocatori…';
+    $('#l-status').textContent = 'Pronto. Aspetto i giocatori… Se esci per mandare il codice, torna subito qui: finché questa pagina non è aperta gli altri non ti trovano.';
     showQr(H.code);
     if (H.hold) holdTick();
     saveHost(true);
@@ -678,7 +678,7 @@ function startPeer(code) {
     if (err.type === 'unavailable-id' && !peer.open) {
       try { peer.destroy(); } catch (e) { /* ignorato */ }
       // sala nuova e vuota: prendo un altro codice; altrimenti il codice è già stato dato agli altri e lo riprendo appena si libera
-      if (!H.keepCode && H.phase === 'lobby' && !Array.from(H.players.values()).some((p) => !p.isHost)) { startPeer(); return; }
+      if (!H.keepCode && !H.peerOpenAt && H.phase === 'lobby' && !Array.from(H.players.values()).some((p) => !p.isHost)) { startPeer(); return; } // il codice è già stato mostrato (e magari mandato agli altri): non lo cambio mai
       $('#l-status').textContent = 'Riapro la sala ' + H.code + '…';
       setTimeout(() => { if (H && H.peer === peer) startPeer(H.code); }, 2500);
       return;
@@ -1400,8 +1400,8 @@ function failOrRetry(msg) {
   if (!P.ever) {
     // primo ingresso: insisto per un po' (magari chi organizza ha cambiato app un attimo), poi spiego il problema
     if (Date.now() < P.findUntil) {
-      $('#j-status').textContent = 'Cerco la partita ' + P.code + '…';
-      P.noReuse = true;
+      $('#j-status').textContent = 'Cerco la partita ' + P.code + '… Se chi l\'ha creata è uscito un attimo dalla pagina (per esempio per mandarvi il codice), entri appena ci torna.';
+      P.noReuse = !(P.peer && P.peer.open && !P.peer.destroyed); // il collegamento al servizio va bene: lo riuso (niente nuove registrazioni a raffica)
       P.t.once('retry', 2000, connectPlayer);
       return;
     }

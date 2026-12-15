@@ -33,7 +33,7 @@ const STALE_MS = 30000;
 const WAIT_MS = 8000;
 const LOST_MS = 5000;
 const NET_MAX_MS = 60000;
-const FIND_MS = 15000;
+const FIND_MS = 90000;      // primo ingresso: cerco la partita fino a 90 s (chi l'ha creata può essere uscito un attimo dalla pagina)
 const KEEP_MS = 30 * 60000;
 const KEY = { name: 'nc_name', pid: 'nc_pid', host: 'nc_host', join: 'nc_join', opts: 'nc_opts', draft: 'nc_draft' };
 
@@ -937,7 +937,7 @@ function startPeer(code) {
     if (!H || H.peer !== peer) return;
     H.peerOpenAt = Date.now();
     $('#l-code').textContent = H.code;
-    $('#l-status').textContent = 'Pronto. Aspetto i giocatori…';
+    $('#l-status').textContent = 'Pronto. Aspetto i giocatori… Se esci per mandare il codice, torna subito qui: finché questa pagina non è aperta gli altri non ti trovano.';
     showQr(H.code);
     if (H.hold) holdTick();
     saveHost(true);
@@ -949,7 +949,7 @@ function startPeer(code) {
     if (!H || H.peer !== peer) return;
     if (err.type === 'unavailable-id' && !peer.open) {
       try { peer.destroy(); } catch (e) { /* ignorato */ }
-      if (!H.keepCode && H.S.phase === 'lobby' && !Array.from(H.players.values()).some((p) => !p.isHost)) { startPeer(); return; }
+      if (!H.keepCode && !H.peerOpenAt && H.S.phase === 'lobby' && !Array.from(H.players.values()).some((p) => !p.isHost)) { startPeer(); return; } // il codice è già stato mostrato (e magari mandato agli altri): non lo cambio mai
       $('#l-status').textContent = 'Riapro la sala ' + H.code + '…';
       setTimeout(() => { if (H && H.peer === peer) startPeer(H.code); }, 2500);
       return;
@@ -1616,7 +1616,12 @@ function failOrRetry(msg) {
   if (!P || P.left) return;
   P.connecting = false;
   if (!P.ever) {
-    if (Date.now() < P.findUntil) { $('#j-status').textContent = 'Cerco la partita ' + P.code + '…'; P.noReuse = true; P.t.once('retry', 2000, connectPlayer); return; }
+    if (Date.now() < P.findUntil) {
+      $('#j-status').textContent = 'Cerco la partita ' + P.code + '… Se chi l\'ha creata è uscito un attimo dalla pagina (per esempio per mandarvi il codice), entri appena ci torna.';
+      P.noReuse = !(P.peer && P.peer.open && !P.peer.destroyed); // il collegamento al servizio va bene: lo riuso (niente nuove registrazioni a raffica)
+      P.t.once('retry', 2000, connectPlayer);
+      return;
+    }
     $('#j-status').textContent = msg || 'Collegamento non riuscito. Riprova.';
     $('#j-go').disabled = false;
     leaveGame(true);
