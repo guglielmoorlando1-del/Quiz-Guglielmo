@@ -50,6 +50,7 @@
         <li>Chi indovina la frase incassa il montepremi della manche (almeno 1.000). Nell'<b>ultima manche</b> i valori della ruota sono <b>doppi</b>.</li>
         <li>Nel <b>Triplete</b> arrivano tre frasi sullo stesso tema: 1.000 € a frase, 5.000 € a chi le indovina tutte e tre.</li>
         <li>Nella <b>Rapida</b> le lettere si scoprono da sole: prenota per primo e risolvi!</li>
+        <li>Prima di cominciare scegli le <b>frasi</b>: normali, difficili (più lunghe e con parole rare) o miste, che diventano difficili nella seconda metà.</li>
       </ol>
     </details>
     <div id="h-resume" class="resume hidden">
@@ -76,6 +77,11 @@
       <div class="seg" id="c-rounds" role="group" aria-labelledby="c-rounds-l">
         <button data-v="2" aria-pressed="false">2</button><button data-v="3" aria-pressed="false">3</button><button data-v="4" class="on" aria-pressed="true">4</button><button data-v="5" aria-pressed="false">5</button><button data-v="6" aria-pressed="false">6</button>
       </div>
+      <span class="lbl" id="c-frasi-l">Frasi</span>
+      <div class="seg" id="c-frasi" role="group" aria-labelledby="c-frasi-l">
+        <button data-v="norm" aria-pressed="false">Normali</button><button data-v="mix" class="on" aria-pressed="true">Miste</button><button data-v="diff" aria-pressed="false">Difficili</button>
+      </div>
+      <p class="hint">Le difficili sono più lunghe, con parole rare: titoli di libri, citazioni, mitologia, arte, scienza. Con «Miste» si parte con quelle normali e nella seconda metà della partita arrivano le difficili.</p>
       <span class="lbl" id="c-rapida-l">Rapida</span>
       <div class="seg" id="c-rapida" role="group" aria-labelledby="c-rapida-l">
         <button data-v="1" class="on" aria-pressed="true">Sì</button><button data-v="0" aria-pressed="false">No</button>

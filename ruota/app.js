@@ -576,7 +576,7 @@ function renderOverlays(s) {
     $('#intro-k').textContent = k === 'rapida' ? 'Rapida · in palio ' + money(s.round.prize) : k === 'triplete' ? 'Triplete · 3 frasi, 1.000 € l\'una · 5.000 € se le prendi tutte'
       : (s.mult || 1) > 1 ? 'Ultima manche · valori doppi!' : 'Manche ' + s.round.n + ' di ' + s.classics;
     $('#intro-t').textContent = k === 'rapida' ? 'Prenota per primo!' : k === 'triplete' ? 'Triplete!' : (s.turn ? 'Comincia ' + nameOf(s, s.turn) : 'Si gira!');
-    $('#intro-c').textContent = (k === 'triplete' ? 'Tema: ' : 'Categoria: ') + s.round.cat;
+    $('#intro-c').textContent = (k === 'triplete' ? 'Tema: ' : 'Categoria: ') + s.round.cat + (s.round.hard ? ' · frase difficile' : '');
     intro.classList.remove('hidden');
   } else intro.classList.add('hidden');
   const rend = $('#rend');
@@ -816,11 +816,18 @@ $$('[data-go]').forEach((b) => b.addEventListener('click', () => go(b.dataset.go
 /* ================================================================ 6. ORGANIZZATORE */
 let H = null;
 const FRASI_OK = () => typeof FRASI !== 'undefined' && Array.isArray(FRASI);
-function loadPhrases(done) { loadScript('frasi.js', FRASI_OK, (ok) => { if (ok) $('#fcount').textContent = FRASI.length.toLocaleString('it-IT') + ' frasi da indovinare' + (typeof TRIPLETE !== 'undefined' ? ' e ' + TRIPLETE.length + ' Triplete' : ''); if (done) done(ok); }); }
+const HARD_OK = () => typeof FRASI_DIFFICILI !== 'undefined' && Array.isArray(FRASI_DIFFICILI);
+function phraseCount() {
+  if (!FRASI_OK()) return;
+  $('#fcount').textContent = FRASI.length.toLocaleString('it-IT') + ' frasi da indovinare' + (HARD_OK() ? ' (più ' + FRASI_DIFFICILI.length + ' difficili)' : '') + (typeof TRIPLETE !== 'undefined' ? ' e ' + TRIPLETE.length + ' Triplete' : '');
+}
+// le frasi difficili arrivano da un file a parte: se non si caricano si gioca con quelle normali
+function loadPhrases(done) { loadScript('frasi.js', FRASI_OK, (ok) => { phraseCount(); if (!ok) { if (done) done(false); return; } loadScript('frasi_difficili.js', HARD_OK, () => { phraseCount(); if (done) done(true); }); }); }
 
 function prepareCreate() {
   const o = store.get(KEY.opts, {});
   setSeg('c-screen', o.dev === devType() && o.screen ? o.screen : (devType() === 'phone' ? 'play' : 'tv')); setSeg('c-rounds', String(o.rounds || 4)); setSeg('c-rapida', o.rapida === 0 ? '0' : '1'); setSeg('c-special', o.special === 0 ? '0' : '1'); setSeg('c-triplete', o.triplete === 0 ? '0' : '1');
+  setSeg('c-frasi', ['norm', 'mix', 'diff'].includes(o.frasi) ? o.frasi : 'mix');
   $('#c-name').value = store.get(KEY.name, '');
   updateScreenHint();
   loadPhrases();
@@ -839,8 +846,8 @@ $('#c-open').addEventListener('click', () => {
   const name = cleanName($('#c-name').value);
   if (!tv && !name) { toast('Scrivi il tuo nome'); return; }
   if (!FRASI_OK()) { toast('Un attimo: sto caricando le frasi…'); loadPhrases((ok) => { if (!ok) toast('Non riesco a caricare le frasi: controlla la connessione', 4000); }); return; }
-  const settings = { tv, rounds: +segValue('c-rounds'), rapida: segValue('c-rapida') === '1', special: segValue('c-special') === '1', triplete: segValue('c-triplete') === '1', hostName: name };
-  store.set(KEY.opts, { dev: devType(), screen: tv ? 'tv' : 'play', rounds: settings.rounds, rapida: settings.rapida ? 1 : 0, special: settings.special ? 1 : 0, triplete: settings.triplete ? 1 : 0 });
+  const settings = { tv, rounds: +segValue('c-rounds'), rapida: segValue('c-rapida') === '1', special: segValue('c-special') === '1', triplete: segValue('c-triplete') === '1', frasi: segValue('c-frasi') || 'mix', hostName: name };
+  store.set(KEY.opts, { dev: devType(), screen: tv ? 'tv' : 'play', rounds: settings.rounds, rapida: settings.rapida ? 1 : 0, special: settings.special ? 1 : 0, triplete: settings.triplete ? 1 : 0, frasi: settings.frasi });
   if (name) store.set(KEY.name, name);
   openRoom(settings);
 });
@@ -999,6 +1006,7 @@ function startGame() {
   if (!H || H.S.phase !== 'lobby') return;
   if (!FRASI_OK()) { loadPhrases((ok) => { if (ok) startGame(); else toast('Non riesco a caricare le frasi', 4000); }); return; }
   const st = H.settings;
+  if (st.frasi !== 'norm' && !HARD_OK() && !H.hardTried) { H.hardTried = true; loadPhrases(() => startGame()); return; }
   const seq = [];
   for (let i = 1; i <= st.rounds; i++) seq.push({ kind: 'classica', n: i });
   if (st.rapida) {
@@ -1006,7 +1014,7 @@ function startGame() {
     if (st.rounds >= 3) seq.splice(seq.length - Math.ceil(st.rounds / 2), 0, { kind: 'rapida', n: 0 });
   }
   if (st.triplete) seq.splice(seq.length - 1, 0, { kind: 'triplete', n: 0 }); // come in TV: prima dell'ultima manche
-  const picks = pickPhrases(seq);
+  const picks = pickPhrases(seq, st.frasi || 'norm', st.rounds);
   if (!picks) { toast('Non ci sono abbastanza frasi', 4000); return; }
   let rap = 0;
   H.list = seq.map((r, i) => Object.assign(r, picks[i], r.kind === 'rapida' ? { prize: RAPIDA_PRIZE[Math.min(rap++, RAPIDA_PRIZE.length - 1)] } : {}));
@@ -1019,10 +1027,22 @@ function startGame() {
 }
 function seenMap() { return store.get(KEY.seen, {}); }
 // prima le frasi mai uscite su questo dispositivo, poi quelle uscite da più tempo; categorie il più possibile varie
-function pickPhrases(seq) {
+// frasi: 'norm' solo normali, 'diff' solo difficili, 'mix' si parte con le normali e nella seconda metà arrivano le difficili
+function hardSlot(r, mode, rounds, rapIdx) {
+  if (mode === 'diff') return true;
+  if (mode !== 'mix') return false;
+  if (r.kind === 'classica') return r.n > Math.floor(rounds / 2);
+  return r.kind === 'rapida' && rapIdx > 0;
+}
+function pickPhrases(seq, mode, rounds) {
   const seen = seenMap();
-  const all = shuffle(FRASI.map((f) => ({ cat: f[0], text: f[1], id: fid(f[1]) })).filter((f) => fitsBoard(f.text)));
-  all.sort((a, b) => (seen[a.id] || 0) - (seen[b.id] || 0));
+  const pool = (list, hard) => {
+    const p = shuffle(list.map((f) => ({ cat: f[0], text: f[1], id: fid(f[1]), hard })).filter((f) => fitsBoard(f.text)));
+    p.sort((a, b) => (seen[a.id] || 0) - (seen[b.id] || 0));
+    return p;
+  };
+  const easy = pool(FRASI, false); const hardList = HARD_OK() ? pool(FRASI_DIFFICILI, true) : [];
+  let rapIdx = 0;
   const tris = shuffle((typeof TRIPLETE !== 'undefined' ? TRIPLETE : []).filter((t) => Array.isArray(t[1]) && t[1].length === 3 && t[1].every(fitsBoard))
     .map((t) => ({ cat: t[0], texts: t[1], text: t[1][0], id: fid(t[0] + t[1].join('')) })));
   tris.sort((a, b) => (seen[a.id] || 0) - (seen[b.id] || 0));
@@ -1030,7 +1050,9 @@ function pickPhrases(seq) {
   const out = seq.map((r) => {
     if (r.kind === 'triplete') { const t = tris.find((x) => !used.has(x.id)); if (t) used.add(t.id); return t || null; }
     const ok = (f) => !used.has(f.id) && (r.kind !== 'rapida' || letterPos(f.text).length >= 12) && (r.kind === 'rapida' || letterPos(f.text).length >= 9);
-    const f = all.find((x) => ok(x) && !cats.slice(-2).includes(x.cat)) || all.find(ok);
+    const hard = hardSlot(r, mode, rounds, r.kind === 'rapida' ? rapIdx++ : 0);
+    const find = (list) => list.find((x) => ok(x) && !cats.slice(-2).includes(x.cat)) || list.find(ok);
+    const f = hard ? find(hardList) || find(easy) : find(easy) || find(hardList);
     if (!f) return null;
     used.add(f.id); cats.push(f.cat);
     return f;
@@ -1050,7 +1072,7 @@ function nextRound() {
   const r = H.list[S.ri];
   H.secret = r.text; H.rpos = [];
   H.tri = r.kind === 'triplete' ? { i: 0, wins: [] } : null;
-  S.round = { kind: r.kind, n: r.n, cat: r.cat, board: maskLetters(r.text, ''), used: '', prize: r.kind === 'triplete' ? TRI_PRIZE : r.prize || 0, sub: r.kind === 'triplete' ? 1 : 0 };
+  S.round = { kind: r.kind, n: r.n, cat: r.cat, hard: !!r.hard, board: maskLetters(r.text, ''), used: '', prize: r.kind === 'triplete' ? TRI_PRIZE : r.prize || 0, sub: r.kind === 'triplete' ? 1 : 0 };
   S.mult = r.kind === 'classica' && r.n === S.classics && S.classics >= 3 ? 2 : 1; // ultima manche: valori doppi
   H.players.forEach((p) => { p.bank = 0; });
   S.slot = null; S.rend = null; S.rap = null; S.msg = null;
