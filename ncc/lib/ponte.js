@@ -48,7 +48,7 @@ var Ponte = (() => { // var: si può caricare più volte nella stessa pagina (te
   function hook(peer) {
     let h = HOOKS.get(peer);
     if (h) return h;
-    h = { conns: new Map(), onConn: null };
+    h = { conns: new Map(), onConn: null, eco: null };
     HOOKS.set(peer, h);
     // servizio perso (rete caduta, pagina in pausa a lungo): i collegamenti di riserva si chiudono come quelli diretti,
     // così chi gioca rientra da capo e riceve di nuovo tutto (stato, chat)
@@ -94,6 +94,9 @@ var Ponte = (() => { // var: si può caricare più volte nella stessa pagina (te
         case 'bye':
           if (c) c._end();
           break;
+        case 'eco': // il mio stesso messaggio tornato indietro: il servizio mi conosce ancora
+          if (src === peer.id && h.eco && p.n === h.eco.n) { const e = h.eco; h.eco = null; clearTimeout(e.t); e.cb(true); }
+          break;
         default: break;
       }
     });
@@ -103,6 +106,16 @@ var Ponte = (() => { // var: si può caricare più volte nella stessa pagina (te
   return {
     // chi organizza: accetta i collegamenti di riserva e li passa allo stesso gestore di quelli diretti
     listen(peer, onConn) { try { hook(peer).onConn = onConn; return true; } catch (e) { return false; } },
+    // chi organizza: controlla che il servizio lo conosca ancora mandando un messaggio a se stesso.
+    // Su telefono il collegamento al servizio può restare "mezzo morto" (aperto per il telefono, chiuso per il servizio):
+    // la sala sembra pronta ma nessuno la trova. cb(true) = tutto bene, cb(false) = non conosciuto, cb(null) = non verificabile ora
+    check(peer, ms, cb) {
+      let h; try { h = hook(peer); } catch (e) { cb(null); return; }
+      if (h.eco) { cb(null); return; }
+      const n = Math.random().toString(36).slice(2, 10);
+      if (!raw(peer, peer.id, { k: 'eco', n })) { cb(null); return; }
+      h.eco = { n, cb, t: setTimeout(() => { if (h.eco && h.eco.n === n) { h.eco = null; cb(false); } }, ms) };
+    },
     // chi gioca: chiede un collegamento di riserva verso dst; la richiesta si ripete finché non arriva la risposta
     connect(peer, dst, metadata) {
       let h; try { h = hook(peer); } catch (e) { return null; }

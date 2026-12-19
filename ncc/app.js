@@ -921,7 +921,21 @@ function hostScreens() {
   $('#l-status').textContent = 'Collegamento in corso…';
   $('#h-resume').classList.add('hidden');
 }
-function startHostTimers() { H.t.every('beat', HB_MS, hostBeat); keepAwake(); }
+function startHostTimers() { H.t.every('beat', HB_MS, hostBeat); H.t.every('sig', SIG_EVERY_MS, sigCheck); keepAwake(); }
+const SIG_EVERY_MS = 15000; const SIG_WAIT_MS = 6000;
+// controllo periodico: il servizio di collegamento mi conosce ancora? Se no (collegamento mezzo morto dopo una pausa
+// del telefono) mi ricollego con lo stesso codice, altrimenti chi prova a entrare vedrebbe "Partita non trovata"
+function sigCheck() {
+  const peer = H && H.peer;
+  if (!peer || peer.destroyed || peer.disconnected || !peer.open || typeof Ponte === 'undefined' || !Ponte.check) return;
+  if (document.visibilityState === 'hidden') return;
+  Ponte.check(peer, SIG_WAIT_MS, (ok) => {
+    if (ok !== false || !H || H.peer !== peer || peer.destroyed || peer.disconnected) return;
+    if (H.S.phase === 'lobby') $('#l-status').textContent = 'Riapro la sala ' + H.code + '…';
+    try { peer.disconnect(); } catch (e) { /* ignorato */ }
+  });
+}
+
 function newPlayer(id, name, conn, isHost) {
   return { id, name, conn, connected: !!(conn || isHost), isHost: !!isHost, total: 0, rt: 0, ready: false,
     lastSeen: Date.now(), lastSync: 0, wasLive: true, lostAt: 0, left: false };
@@ -1390,6 +1404,7 @@ function hostAway() {
   H.t.clear('hold');
 }
 function hostBack() {
+  if (H && document.visibilityState === 'visible') setTimeout(sigCheck, 1500); // dopo una pausa il collegamento al servizio può essere mezzo morto
   if (H && !H.hold && H.S.phase === 'lobby' && document.visibilityState === 'visible') { if (!H.peer || H.peer.destroyed) startPeer(H.code); else retrySignal(H.peer); keepAwake(); checkAllReady(); return; }
   if (!H || !H.hold || H.hold.reason !== 'away' || document.visibilityState !== 'visible') return;
   H.hold.reason = 'back'; H.hold.backAt = Date.now();
@@ -1772,7 +1787,7 @@ function onPlayerMsg(m) {
 /* ================================================================ 7. avvio */
 /* aggiornamento automatico: se il sito è stato aggiornato e non sei in partita, ricarico la pagina
    (una sola volta per versione, così una cache lenta non crea ricariche a catena) */
-const APP_VER = '202612191449';
+const APP_VER = '202612191514';
 function checkUpdate() {
   if (H || P || QS.has('test') || !window.fetch) return;
   fetch('versione.txt?t=' + Date.now(), { cache: 'no-store' }).then((r) => (r.ok ? r.text() : '')).then((v) => {

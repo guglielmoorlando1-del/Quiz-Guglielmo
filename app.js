@@ -637,7 +637,21 @@ function hostScreens() {
   $('#l-teamhint').textContent = H.settings.teams.length ? 'Tocca un nome per cambiargli squadra.' : '';
   $('#h-resume').classList.add('hidden');
 }
+const SIG_EVERY_MS = 15000; const SIG_WAIT_MS = 6000;
+// controllo periodico: il servizio di collegamento mi conosce ancora? Se no (collegamento mezzo morto dopo una pausa
+// del telefono) mi ricollego con lo stesso codice, altrimenti chi prova a entrare vedrebbe "Partita non trovata"
+function sigCheck() {
+  const peer = H && H.peer;
+  if (!peer || peer.destroyed || peer.disconnected || !peer.open || typeof Ponte === 'undefined' || !Ponte.check) return;
+  if (document.visibilityState === 'hidden') return;
+  Ponte.check(peer, SIG_WAIT_MS, (ok) => {
+    if (ok !== false || !H || H.peer !== peer || peer.destroyed || peer.disconnected) return;
+    if (H.phase === 'lobby') $('#l-status').textContent = 'Riapro la sala ' + H.code + '…';
+    try { peer.disconnect(); } catch (e) { /* ignorato */ }
+  });
+}
 function startHostTimers() {
+  H.t.every('sig', SIG_EVERY_MS, sigCheck);
   H.t.every('beat', HB_MS, hostBeat);
   keepAwake();
 }
@@ -1148,6 +1162,7 @@ function hostAway() {
   saveHost(true);
 }
 function hostBack() {
+  if (H && document.visibilityState === 'visible') setTimeout(sigCheck, 1500); // dopo una pausa il collegamento al servizio può essere mezzo morto
   if (!H || !H.hold || H.hold.reason !== 'away' || document.visibilityState !== 'visible') return;
   H.hold.reason = 'back'; H.hold.backAt = Date.now();
   if (!H.peer || H.peer.destroyed) startPeer(H.code); else retrySignal(H.peer);
@@ -1841,7 +1856,7 @@ $('#r-delete').addEventListener('click', () => {
 /* ================================================================ 12. avvio */
 /* aggiornamento automatico: se il sito è stato aggiornato e non sei in partita, ricarico la pagina
    (una sola volta per versione, così una cache lenta non crea ricariche a catena) */
-const APP_VER = '202612191449';
+const APP_VER = '202612191514';
 function checkUpdate() {
   if (H || P || new URLSearchParams(location.search).has('test') || !window.fetch) return;
   fetch('versione.txt?t=' + Date.now(), { cache: 'no-store' }).then((r) => (r.ok ? r.text() : '')).then((v) => {
