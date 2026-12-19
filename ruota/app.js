@@ -920,6 +920,15 @@ function startPeer(code) {
   });
   peer.on('connection', setupHostConn);
   if (typeof Ponte !== 'undefined') Ponte.listen(peer, setupHostConn); // collegamenti di riserva
+  if (typeof Canale !== 'undefined' && Canale.available) Canale.listen(PREFIX + H.code, setupHostConn); // secondo servizio, indipendente da PeerJS
+  // se PeerJS non risponde ma il secondo servizio sì, la sala è comunque pronta: mostro codice e QR
+  H.t.once('canale-ready', 5000, function readyViaCanale() {
+    if (!H || H.peer !== peer || peer.open || typeof Canale === 'undefined' || !Canale.ready || !Canale.ready()) { if (H && H.peer === peer && !peer.open) H.t.once('canale-ready', 3000, readyViaCanale); return; }
+    $('#l-code').textContent = H.code;
+    $('#l-status').textContent = 'Pronto. Aspetto i giocatori… Se esci per mandare il codice, torna subito qui: finché questa pagina non è aperta gli altri non ti trovano.';
+    showQr(H.code);
+    saveHost(true);
+  });
   peer.on('disconnected', () => { setTimeout(() => { if (H && H.peer === peer) retrySignal(peer); }, 1500); });
   peer.on('error', (err) => {
     if (!H || H.peer !== peer) return;
@@ -1493,7 +1502,7 @@ function closeRoom() {
   H.t.clearAll();
   const peer = H.peer; H = null;
   store.del(KEY.host); tabMark.del();
-  setTimeout(() => { try { if (peer) peer.destroy(); } catch (e) { /* ignorato */ } }, 300);
+  setTimeout(() => { try { if (peer) peer.destroy(); } catch (e) { /* ignorato */ } if (typeof Canale !== 'undefined' && !H) Canale.stop(); }, 300);
   setHold(null); letSleep(); viewReset(); chatReset([]); chatOpen(false);
   document.body.classList.remove('tv', 'nochat');
   show('home');
@@ -1679,64 +1688,84 @@ function connectPlayer() {
   P.connecting = true;
   P.conn = null;
   if (P.dialing) { P.dialing.attempts.forEach((c) => { try { c.close(); } catch (e) { /* ignorato */ } }); P.dialing = null; }
-  if (P.peer && !P.peer.destroyed && P.peer.open && !P.noReuse) { dial(P.peer); return; }
+  const D = startDial();
+  if (P.peer && !P.peer.destroyed && P.peer.open && !P.noReuse) { dial(D, P.peer); return; }
   P.noReuse = false;
   try { if (P.peer) P.peer.destroy(); } catch (e) { /* ignorato */ }
-  const peer = new Peer(peerOpts());
+  let peer = null;
+  try { peer = new Peer(peerOpts()); } catch (e) { peer = null; }
   P.peer = peer;
+  if (!peer) { canaleWaiting(D); return; } // resta il secondo servizio (Canale)
   P.t.once('signal', 20000, () => {
-    if (P && P.peer === peer && P.connecting && !P.conn) failOrRetry('Non riesco a raggiungere il servizio di collegamento: prova a cambiare rete (Wi-Fi/dati) o a disattivare VPN e blocchi.');
+    if (P && P.peer === peer && P.connecting && !P.conn && !canaleWaiting(D)) failOrRetry('Non riesco a raggiungere il servizio di collegamento: prova a cambiare rete (Wi-Fi/dati) o a disattivare VPN e blocchi.');
   });
-  peer.on('open', () => { if (!P || P.peer !== peer) return; P.t.clear('signal'); if (P.connecting && !P.conn && !P.dialing) dial(peer); });
+  peer.on('open', () => { if (!P || P.peer !== peer) return; P.t.clear('signal'); if (P.connecting && !P.conn && P.dialing === D && !D.done) dial(D, peer); });
   peer.on('disconnected', () => { setTimeout(() => { if (P && P.peer === peer && !P.left) retrySignal(peer); }, 1000); });
   peer.on('error', (err) => {
     if (!P || P.peer !== peer) return;
     if (connOpen()) return;
+    // il servizio PeerJS non trova la sala: se il secondo servizio sta ancora provando, aspetto lui
+    if (canaleWaiting(D)) return;
     P.t.clear('signal');
     failOrRetry(err.type === 'peer-unavailable'
       ? 'Partita non trovata: controlla il codice e che la sala sia aperta sul dispositivo di chi l\'ha creata.'
       : ['network', 'server-error', 'socket-error', 'socket-closed'].includes(err.type) ? 'Non riesco a raggiungere il servizio di collegamento: controlla la connessione e riprova.' : undefined);
   });
 }
-// prima provo il collegamento diretto; se dopo qualche secondo non si è aperto provo anche il ponte (passa dal servizio
-// di collegamento: funziona anche quando reti e router bloccano il diretto). Vince il primo che si apre.
-function dial(peer) {
-  const D = { attempts: [], done: false };
+// il secondo servizio (Canale) parte dopo qualche secondo, così quando il collegamento diretto funziona resta lui;
+// parte subito se PeerJS non trova la sala o non risponde, o se l'ultima volta è servito proprio il Canale
+const CANALE_MS = 3000;
+function canaleWaiting(D) {
+  if (!D || D.done || !P || P.dialing !== D) return false;
+  if (!D.canale) D.canaleStart();
+  return !!(D.canale && !D.canale._closed);
+}
+// un tentativo di collegamento: più strade in parallelo (diretto, ponte su PeerJS, Canale su MQTT); vince la prima che si apre
+function startDial() {
+  const D = { attempts: [], done: false, canale: null };
   P.dialing = D;
-  const quiet = (c) => { try { c.close(); } catch (e) { /* ignorato */ } };
-  const attach = (conn) => {
-    if (!conn) return;
-    D.attempts.push(conn);
-    conn.on('open', () => {
-      if (D.done || !P || P.dialing !== D) { if (!P || P.conn !== conn) quiet(conn); return; }
-      D.done = true; P.dialing = null;
-      D.attempts.forEach((c) => { if (c !== conn) quiet(c); });
-      P.conn = conn; P.relay = !!conn.relay;
-      P.t.clear('dial'); P.t.clear('ponte');
-      // rientro dopo un lungo silenzio: l'avviso "mi ricollego" resta finché non arriva lo stato aggiornato
-      const quietFor = P.ever ? Math.min(Date.now() - P.lastMsg, QUIET_MS + 1) : 0;
-      Object.assign(P, { connected: true, connecting: false, ever: true, retries: 0, lastMsg: Date.now() - quietFor });
-      updatePlayerHold();
-      conn.send({ t: 'join', id: P.id, name: P.name });
-    });
-    conn.on('data', (m) => { if (P && P.conn === conn) { try { onPlayerMsg(m); } catch (e) { console.warn(e); } } });
-    conn.on('close', () => { if (P && P.conn === conn) { P.t.clear('dial'); P.connected = false; failOrRetry(); } });
+  D.canaleStart = () => {
+    if (D.canale || D.done || !P || P.dialing !== D || typeof Canale === 'undefined' || !Canale.available) return;
+    D.canale = Canale.connect(PREFIX + P.code); attachDial(D, D.canale);
   };
-  const viaPonte = () => { if (!D.done && P && P.dialing === D && typeof Ponte !== 'undefined') attach(Ponte.connect(peer, PREFIX + P.code)); };
-  if (P.relay && typeof Ponte !== 'undefined') viaPonte(); // l'ultima volta è servito il ponte: lo uso subito
-  else {
-    const conn = peer.connect(PREFIX + P.code, { reliable: true, serialization: 'json' });
-    if (!conn) { P.dialing = null; P.noReuse = true; failOrRetry(); return; } // il servizio è caduto proprio adesso
-    attach(conn);
-    P.t.once('ponte', PONTE_MS, viaPonte);
-  }
+  if (P.viaCanale) D.canaleStart(); else P.t.once('canale', CANALE_MS, D.canaleStart);
   // primo ingresso: le reti lente possono metterci un po'; un rientro bloccato invece lo riprovo presto da capo
   P.t.once('dial', P.ever ? 12000 : 25000, () => {
     if (D.done || !P || P.dialing !== D) return;
-    P.dialing = null; P.noReuse = true; P.relay = false;
-    D.attempts.forEach(quiet);
+    P.dialing = null; P.noReuse = true; P.relay = false; P.viaCanale = false;
+    D.attempts.forEach((c) => { try { c.close(); } catch (e) { /* ignorato */ } });
     failOrRetry('Partita trovata, ma non riesco a parlare con il dispositivo di chi l\'ha creata: controlla che lì la pagina del gioco sia aperta e lo schermo acceso, poi riprova.');
   });
+  return D;
+}
+function attachDial(D, conn) {
+  if (!conn) return;
+  const quiet = (c) => { try { c.close(); } catch (e) { /* ignorato */ } };
+  D.attempts.push(conn);
+  conn.on('open', () => {
+    if (D.done || !P || P.dialing !== D) { if (!P || P.conn !== conn) quiet(conn); return; }
+    D.done = true; P.dialing = null;
+    D.attempts.forEach((c) => { if (c !== conn) quiet(c); });
+    P.conn = conn; P.relay = !!conn.relay && !conn.canale; P.viaCanale = !!conn.canale;
+    P.t.clear('dial'); P.t.clear('ponte'); P.t.clear('signal'); P.t.clear('canale');
+    // rientro dopo un lungo silenzio: l'avviso "mi ricollego" resta finché non arriva lo stato aggiornato
+    const quietFor = P.ever ? Math.min(Date.now() - P.lastMsg, QUIET_MS + 1) : 0;
+    Object.assign(P, { connected: true, connecting: false, ever: true, retries: 0, lastMsg: Date.now() - quietFor });
+    updatePlayerHold();
+    conn.send({ t: 'join', id: P.id, name: P.name });
+  });
+  conn.on('data', (m) => { if (P && P.conn === conn) { try { onPlayerMsg(m); } catch (e) { console.warn(e); } } });
+  conn.on('close', () => { if (P && P.conn === conn) { P.t.clear('dial'); P.connected = false; failOrRetry(); } });
+}
+// prima provo il collegamento diretto; se dopo qualche secondo non si è aperto provo anche il ponte (passa dal servizio
+// di collegamento: funziona anche quando reti e router bloccano il diretto). Vince il primo che si apre.
+function dial(D, peer) {
+  const viaPonte = () => { if (!D.done && P && P.dialing === D && typeof Ponte !== 'undefined') attachDial(D, Ponte.connect(peer, PREFIX + P.code)); };
+  if (P.relay && typeof Ponte !== 'undefined') { viaPonte(); return; } // l'ultima volta è servito il ponte: lo uso subito
+  const conn = peer.connect(PREFIX + P.code, { reliable: true, serialization: 'json' });
+  if (!conn) { if (!canaleWaiting(D)) { P.dialing = null; P.noReuse = true; failOrRetry(); } return; } // il servizio è caduto proprio adesso
+  attachDial(D, conn);
+  P.t.once('ponte', PONTE_MS, viaPonte);
 }
 function failOrRetry(msg) {
   if (!P || P.left) return;
@@ -1839,6 +1868,7 @@ function leaveGame(silent) {
   P.t.clearAll();
   try { if (connOpen()) P.conn.send({ t: 'leave' }); } catch (e) { /* ignorato */ }
   if (P.ever) lastPlayed = P.code;
+  if (P.dialing) { P.dialing.attempts.forEach((c) => { try { c.close(); } catch (e) { /* ignorato */ } }); P.dialing = null; }
   const peer = P.peer; P = null;
   store.del(KEY.join); tabMark.del();
   setTimeout(() => { try { if (peer) peer.destroy(); } catch (e) { /* ignorato */ } }, 300);
@@ -1892,7 +1922,7 @@ function onPlayerMsg(m) {
 /* ================================================================ 8. avvio */
 /* aggiornamento automatico: se il sito è stato aggiornato e non sei in partita, ricarico la pagina
    (una sola volta per versione, così una cache lenta non crea ricariche a catena) */
-const APP_VER = '202612191514';
+const APP_VER = '202612191545';
 function checkUpdate() {
   if (H || P || QS.has('test') || !window.fetch) return;
   fetch('versione.txt?t=' + Date.now(), { cache: 'no-store' }).then((r) => (r.ok ? r.text() : '')).then((v) => {
