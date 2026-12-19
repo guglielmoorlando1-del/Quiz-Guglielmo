@@ -1511,9 +1511,11 @@ $('#h-rno').addEventListener('click', () => { store.del(KEY.host); $('#h-resume'
 
 /* ================================================================ 6. GIOCATORE */
 let P = null;
+let lastPlayed = ''; // codice dell'ultima partita in cui questo telefono è entrato davvero
 function myPid() { let id = store.get(KEY.pid, null); if (!id) { id = randId(); store.set(KEY.pid, id); } return id; }
 function prepareJoin() {
   $('#j-name').value = store.get(KEY.name, ''); $('#j-status').textContent = ''; $('#j-go').disabled = false;
+  if ($('#j-code').value && $('#j-code').value === lastPlayed) $('#j-code').value = ''; // il codice della partita appena finita non serve più
   const sj = store.get(KEY.join, null);
   if (!$('#j-code').value && sj && Date.now() - (+sj.at || 0) < KEEP_MS && validCode(sj.code)) $('#j-code').value = sj.code;
 }
@@ -1617,7 +1619,7 @@ function failOrRetry(msg) {
   P.connecting = false;
   if (!P.ever) {
     if (Date.now() < P.findUntil) {
-      $('#j-status').textContent = 'Cerco la partita ' + P.code + '… Se chi l\'ha creata è uscito un attimo dalla pagina (per esempio per mandarvi il codice), entri appena ci torna.';
+      $('#j-status').textContent = 'Cerco la partita ' + P.code + '… Controlla che sia il codice che vedi adesso sul telefono di chi l\'ha creata. Se è uscito un attimo dalla pagina, entri appena ci torna.';
       P.noReuse = !(P.peer && P.peer.open && !P.peer.destroyed); // il collegamento al servizio va bene: lo riuso (niente nuove registrazioni a raffica)
       P.t.once('retry', 2000, connectPlayer);
       return;
@@ -1713,6 +1715,7 @@ function leaveGame(silent) {
   P.left = true;
   P.t.clearAll();
   try { if (connOpen()) P.conn.send({ t: 'leave' }); } catch (e) { /* ignorato */ }
+  if (P.ever) lastPlayed = P.code;
   const peer = P.peer; P = null;
   store.del(KEY.join); tabMark.del();
   setTimeout(() => { try { if (peer) peer.destroy(); } catch (e) { /* ignorato */ } }, 300);
@@ -1767,6 +1770,20 @@ function onPlayerMsg(m) {
 
 
 /* ================================================================ 7. avvio */
+/* aggiornamento automatico: se il sito è stato aggiornato e non sei in partita, ricarico la pagina
+   (una sola volta per versione, così una cache lenta non crea ricariche a catena) */
+const APP_VER = '202612191449';
+function checkUpdate() {
+  if (H || P || QS.has('test') || !window.fetch) return;
+  fetch('versione.txt?t=' + Date.now(), { cache: 'no-store' }).then((r) => (r.ok ? r.text() : '')).then((v) => {
+    v = (v || '').trim();
+    if (!/^\d{12}$/.test(v) || v <= APP_VER || H || P) return;
+    try { if (sessionStorage.getItem('agg_tentato') === v) return; sessionStorage.setItem('agg_tentato', v); } catch (e) { return; }
+    location.replace(location.pathname + '?v=' + v);
+  }).catch(() => { /* senza rete si resta sulla versione attuale */ });
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkUpdate(); });
+
 (function init() {
   if (typeof Suoni !== 'undefined') { Suoni.button($('#snd')); Suoni.button($('#g-snd')); } else { $('#snd').classList.add('hidden'); $('#g-snd').classList.add('hidden'); }
   const code = QS.get('p');
@@ -1784,6 +1801,7 @@ function onPlayerMsg(m) {
   } else {
     show('home');
     offerResume();
+    checkUpdate();
   }
   window.addEventListener('beforeunload', (e) => { if (H && !['lobby', 'end'].includes(H.S.phase)) { e.preventDefault(); e.returnValue = ''; } });
   if (QS.has('test')) window.__nc = { get H() { return H; }, get P() { return P; }, get V() { return V; }, autoCheck, startsOk, scoreRound, judge, wordKey, checkAnswer, dictReady };
