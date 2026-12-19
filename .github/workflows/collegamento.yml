@@ -1,0 +1,22 @@
+name: Prova collegamenti dal vivo
+# parte solo a mano (scheda Actions > Prova collegamenti dal vivo > Run workflow)
+on:
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: Giri di prova per ogni caso
+        default: '2'
+jobs:
+  prova:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install --no-save playwright@1.49
+      - run: npx playwright install --with-deps chromium
+      - run: node tests/collegamento.mjs
+        env:
+          ROUNDS: ${{ github.event.inputs.rounds || '2' }}
