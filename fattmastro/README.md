@@ -1,50 +1,45 @@
 # Fatt Mastro
 
-*Nisciuno nasce ’mparato.* Il mestiere, da chi lo sa fare a chi comincia.
+*Nisciuno nasce ’mparato.* Il mastro parla, l'apprendista inquadra.
 
-App per i mestieri edili: un artigiano esperto racconta un lavoro, un tecnico lo controlla, chi comincia lo impara nella
-sua lingua. È un prototipo.
+Questa è la parte per chi impara: si inquadra il QR di un cartello in cantiere e si apre una lezione, un passo alla volta,
+in italiano, rumeno o arabo. Non servono account né installazione. È un prototipo.
 
 ## Come funziona
 
-1. **Il mastro racconta** un lavoro un passo alla volta, scrivendo o dettando. Per ogni passo l'app chiede da cosa si
-   capisce che va bene e dove si sbaglia.
-2. **Il tecnico controlla** la scheda. Finché non la approva resta l'avviso di non usarla in cantiere, in tutte le lingue.
-3. **Chi impara** la legge o la ascolta, poi risponde alle domande ricavate dalla scheda.
-4. Si parte da *guaglione*, con la prova superata si diventa *mezza cucchiara*. Quando un mastro vede il lavoro finito e lo
-   conferma, si è *fatt mastro* di quel lavoro.
-
-Se la scheda viene corretta, approvazione, traduzioni e prove vanno rifatte.
+1. Un artigiano racconta un lavoro. Con uno strumento a parte il racconto diventa una scheda.
+2. Un tecnico la approva. Solo allora si stampano i cartelli, uno per lingua.
+3. Chi impara inquadra il QR, legge o ascolta e risponde alle domande ricavate dalla scheda.
+4. Si parte da *guaglione*; con la prova superata si è *mezza cucchiara*; quando un mastro vede il lavoro finito e lo
+   conferma sul telefono di chi impara, si è *fatt mastro* di quel lavoro.
 
 Non è un attestato e non sostituisce la formazione obbligatoria né le schede tecniche dei prodotti.
 
+## QR e versioni
+
+- La scheda è scritta dentro il QR, dopo il `#`: non passa da nessun archivio e, dopo la prima apertura, funziona senza rete.
+- Più cartelli dello stesso lavoro in lingue diverse si uniscono in una sola scheda.
+- Una scheda corretta cambia versione. Chi inquadra un cartello vecchio e ha già la versione nuova vede quella nuova; chi
+  non l'ha vede quella vecchia, quindi i cartelli superati vanno tolti.
+
 ## Dati
 
-- Schede, foto, video e nomi restano nel browser (IndexedDB). Non c'è un server e non ci sono account.
-- Link e QR contengono il testo della scheda dopo il `#`: chi li riceve può leggerla. Foto e video non sono compresi.
-- "Salva una copia" crea un file con schede, prove e foto, da caricare su un altro telefono.
-- "Approvata" e "Confermato da" sono dichiarazioni di chi usa l'app: non c'è una firma digitale.
-
-## Lingue
-
-Italiano, rumeno, arabo, albanese, inglese, francese, ucraino e spagnolo. I pulsanti sono già tradotti in `lingue.js`; i
-testi delle schede si traducono con il browser, dove possibile, o copiando la richiesta in un'AI. Le traduzioni vanno
-rilette da chi parla la lingua.
+Schede e nomi restano nel browser del telefono (IndexedDB). "Approvata da" e "Confermato da" sono dichiarazioni, non firme:
+chi costruisce un link a mano può scriverci qualsiasi nome.
 
 ## File
 
 | File | Contenuto |
 | --- | --- |
-| `app.js` | schermate e azioni |
-| `scheda.js` | regole delle schede, domande, link, traduzioni |
-| `archivio.js` | salvataggio sul telefono |
+| `app.js` | schermate |
+| `scheda.js` | regole, domande, formato dei QR |
 | `lingue.js`, `esempio.js` | testi e scheda di esempio |
-| `sw.js` | uso senza rete |
+| `archivio.js`, `sw.js` | salvataggio sul telefono e uso senza rete |
 
-Nessuna compilazione: `python3 -m http.server` nella cartella principale, poi `/fattmastro/`. Prove:
-`node --test tests/fattmastro.mjs`. Se si aggiunge un file, va inserito anche nell'elenco di `sw.js`.
+Prove: `node --test tests/fattmastro.mjs`. Se si aggiunge un file, va inserito anche in `sw.js`; a ogni modifica si
+aumenta il numero in `NOME`. `scheda.js` e `lingue.js` sono copiati nello strumento che crea le schede: vanno tenuti uguali.
 
-Il quiz nella cartella principale cancella le cache delle app sullo stesso indirizzo: se lo si apre, Fatt Mastro torna
-disponibile senza rete alla prima apertura successiva con la rete. Le schede salvate non vengono toccate.
+Il quiz nella cartella principale cancella le cache delle app sullo stesso indirizzo. Dopo averlo aperto, Fatt Mastro torna
+disponibile senza rete alla prima apertura con la rete. Le schede salvate restano.
 
-Carattere Barlow, licenza SIL OFL (`font/LICENZA-OFL.txt`). QR: qrcode-generator, licenza MIT.
+Carattere Barlow, licenza SIL OFL (`font/LICENZA-OFL.txt`).

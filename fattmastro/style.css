@@ -56,3 +56,8 @@ progress::-webkit-progress-bar{background:var(--soft)}progress::-webkit-progress
 .lez{min-height:calc(100dvh - 146px)}.lez .corpo .ph,.lez .q{margin:18px 0 20px}
 .torna{display:inline-block;color:var(--link);font-weight:600;padding:10px 0;margin-top:-10px}
 @page{margin:15mm}
+.grande{font-size:22px;line-height:1.35;font-weight:600}.tit{font-size:clamp(30px,8vw,42px)}
+.lingue{display:flex;gap:8px}.lingue button{flex:1;padding:10px 6px;color:var(--ink);border-color:var(--line)}.lingue [aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:#fff}
+.risk{border:2px solid var(--bad);border-radius:8px;padding:12px 14px;margin-top:16px}article h3,.corpo h3{margin-top:22px}
+.lez .corpo .risk,.lez .corpo li{font-size:19px}.lez .corpo .wait{margin:16px 0}.lez .nav{margin-top:14px}.mastro{border-top:2px solid var(--line);margin-top:20px;padding-top:18px}
+.lv{grid-template-columns:minmax(0,1fr)}.lv div{display:flex;flex-wrap:wrap;gap:2px 10px;align-items:baseline;padding:12px 14px;font-size:18px}.lv small{margin:0;font-size:16px}

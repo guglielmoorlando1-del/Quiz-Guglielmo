@@ -1,7 +1,7 @@
 /* Uso senza rete. Con la rete si prende sempre la versione nuova; senza, quella salvata.
    Tocca solo le cache con il proprio nome: sullo stesso indirizzo ci sono altre app. */
-const NOME = 'fattmastro-1';
-const FILE = ['./', 'index.html', 'style.css', 'app.js', 'scheda.js', 'lingue.js', 'esempio.js', 'archivio.js', 'manifest.json', 'icona.svg', 'icona-180.png', 'icona-192.png', 'icona-512.png', 'lib/qrcode.min.js',
+const NOME = 'fattmastro-3';
+const FILE = ['./', 'index.html', 'style.css', 'app.js', 'scheda.js', 'lingue.js', 'esempio.js', 'archivio.js', 'manifest.json', 'icona.svg', 'icona-180.png', 'icona-192.png', 'icona-512.png',
   'font/barlow-latin-400-normal.woff2', 'font/barlow-latin-600-normal.woff2', 'font/barlow-latin-ext-400-normal.woff2', 'font/barlow-latin-ext-600-normal.woff2', 'font/barlow-semi-condensed-latin-700-normal.woff2', 'font/barlow-semi-condensed-latin-ext-700-normal.woff2'];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(NOME).then((c) => c.addAll(FILE.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((k) => Promise.all(k.filter((x) => x.startsWith('fattmastro-') && x !== NOME).map((x) => caches.delete(x)))).then(() => self.clients.claim())));
