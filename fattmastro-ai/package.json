@@ -1,0 +1,1 @@
+{ "name": "fatt-mastro-ai", "private": true, "type": "module", "dependencies": { "@anthropic-ai/sdk": "^1.25.0", "@netlify/blobs": "^11.1.15" }, "devDependencies": { "@netlify/functions": "^7.1.1" } }

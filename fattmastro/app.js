@@ -2,11 +2,12 @@ import { LINGUE, pulisci, quizDi, schedaValida, codifica, decodifica, richiestaT
 import { L, NOMI } from './lingue.js';
 import { ESEMPIO } from './esempio.js';
 import * as A from './archivio.js';
+import * as AI from './ai.js';
 
 const $ = (i) => document.getElementById(i);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) + ';');
 const data = (t) => new Date(t).toLocaleDateString('it-IT');
-const VUOTA = () => ({ fase: 'info', title: '', trade: '', who: '', steps: [], testo: '', i: 0, need: '', risk: '', meteo: '', pericoli: [] });
+const VUOTA = () => ({ fase: 'info', title: '', trade: '', who: '', steps: [], testo: '', i: 0, need: '', risk: '', meteo: '', pericoli: [], racconto: '', dom: null });
 const PERICOLI = [['quota', 'Si lavora in quota o su una scala'], ['corrente', 'Ci sono corrente, gas o tubi in pressione'], ['strutture', 'Si toccano muri portanti, solai o scavi'], ['macchine', 'Si usano macchine o utensili che tagliano'], ['polveri', 'Ci sono polveri, amianto o prodotti chimici']];
 
 let schede = [], prove = [], bozza = { ...VUOTA(), ...A.nota.get('bozza', {}) }, nome = A.nota.get('nome', ''), lingua = A.nota.get('lingua', 'it');
@@ -89,10 +90,18 @@ function vCasa() {
   <div id="elenco">${v.map((s) => `<a class="item" href="#/scheda/${esc(s.id)}"><h3>${esc(s.c.title)}</h3><span class="mid">${esc(s.trade)} · ${esc(s.who)}</span>${stato(s)}</a>`).join('') || '<p class="mt">Nessuna scheda trovata.</p>'}</div>
   ${imp.length ? `<h2 class="mtt">Chi sta imparando</h2>${imp.map(({ x, s }) => `<a class="item" href="#/scheda/${esc(s.id)}" data-nome="${esc(x.name)}"><h3>${esc(x.name)}</h3><span class="mid">${esc(s.c.title)}</span><span class="st ${x.work ? 'ok' : ''}">${LIVELLI[livello(x)][0]}</span></a>`).join('')}` : ''}
   <details class="spazio"><summary>Come funziona</summary><ol><li>Il mastro racconta un lavoro, un passo alla volta. L'app gli chiede da cosa capisce che va bene e dove sbagliano tutti.</li><li>Un tecnico controlla la scheda e la approva.</li><li>Chi impara la legge o la ascolta nella sua lingua, poi risponde alle domande.</li><li>Quando un mastro vede il lavoro finito e lo conferma, chi impara è fatt mastro di quel lavoro.</li></ol><p class="mt">Le schede non sostituiscono la formazione obbligatoria sulla sicurezza né le schede tecniche dei prodotti.</p></details>
-  <details><summary>Dati e copia di sicurezza</summary><p>Schede, foto e nomi restano su questo telefono: l'app non li invia a nessuno. Se cancelli i dati del browser si perdono, quindi salva ogni tanto una copia.</p><p class="mt">Un link o un QR contiene il testo della scheda: chi lo riceve può leggerla. Le foto non sono comprese. Se usi Detta, la voce viene trascritta dal servizio del tuo browser.</p>
+  ${pannelloAI()}
+  <details><summary>Dati e copia di sicurezza</summary><p>Schede, foto e nomi restano su questo telefono. Se accendi l'AI, il testo delle schede viene inviato solo quando la usi. Se cancelli i dati del browser si perdono, quindi salva ogni tanto una copia.</p><p class="mt">Un link o un QR contiene il testo della scheda: chi lo riceve può leggerla. Le foto non sono comprese. Se usi Detta, la voce viene trascritta dal servizio del tuo browser.</p>
   <div class="row"><button data-f="copia">Salva una copia</button><span class="btn up">Carica una copia<input type="file" id="ripristina" accept=".json,application/json" aria-label="Carica una copia"></span></div><p class="mid sm mt">La copia comprende le foto, non i video.</p></details>
   <details><summary>Installa sul telefono</summary><p><b>Android:</b> tocca Installa in alto, oppure apri il menu di Chrome e scegli “Aggiungi a schermata Home”.</p><p class="mt"><b>iPhone:</b> in Safari tocca Condividi e poi “Aggiungi alla schermata Home”.</p><p class="mt">Dopo la prima apertura funziona anche senza rete.</p></details>`;
 }
+
+/* Durante una richiesta all'AI il pulsante resta fermo; se nel frattempo si cambia schermata il risultato non si applica. */
+async function conAI(b, testo, f) {
+  const prima = b.textContent, dove = location.hash; b.disabled = true; b.textContent = testo; avviso('');
+  try { const x = await f(); return location.hash === dove ? x : null; } finally { if (b.isConnected) { b.disabled = false; b.textContent = prima; } }
+}
+const pannelloAI = () => `<details id="ai"><summary>Intelligenza artificiale: ${AI.accesa() ? 'accesa' : 'spenta'}</summary><p>Divide il racconto in passi, fa domande su misura al mastro, sistema la scheda, la traduce e risponde a chi impara. Senza AI l'app funziona lo stesso.</p><p class="mt">Quando la usi, il testo della scheda passa da Netlify a Claude, l'AI di Anthropic. Nomi, foto e prove non vengono inviati: non scriverli nel racconto.</p>${AI.accesa() ? '<div class="row"><button data-f="spegniAI">Spegni l’AI</button></div>' : '<label for="codice">Codice di accesso</label><input id="codice" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="80"><div class="row"><button class="go" data-f="accendiAI">Accendi l’AI</button></div>'}</details>`;
 
 const campo = (id, et, val, segna, max = 600, area = true) => `<label for="${id}">${et}</label>${area ? `<textarea id="${id}" data-b="${id}" maxlength="${max}" placeholder="${esc(segna)}">${esc(val)}</textarea>` : `<input id="${id}" data-b="${id}" maxlength="${max}" value="${esc(val)}" placeholder="${esc(segna)}">`}`;
 function vRacconta() {
@@ -100,17 +109,17 @@ function vRacconta() {
   if (b.fase === 'info') return `<h2>Che lavoro racconti?</h2><p class="mid mt">Uno solo per volta. Meglio un lavoro piccolo, spiegato bene.</p>
    ${campo('title', 'Nome del lavoro', b.title, 'Posare una soglia', 120, false)}${campo('trade', 'Mestiere', b.trade, 'Muratore', 60, false)}${campo('who', 'Chi lo racconta', b.who, 'Nome o soprannome', 80, false)}
    <div class="row"><button class="go" data-f="dopoInfo">Avanti</button>${vuotaBozza() ? '' : '<button data-f="svuota">Ricomincia da capo</button>'}</div>`;
-  if (b.fase === 'passi') return `<h2>${esc(b.title)}</h2>${b.steps.length ? `<ol class="fatti">${b.steps.map((p, i) => `<li>${esc(p.do)}<div class="row"><button data-f="cambiaPasso" data-i="${i}">Cambia</button>${i ? `<button data-f="suPasso" data-i="${i}" aria-label="Sposta su il passo ${i + 1}">Sposta su</button>` : ''}<button data-f="viaPasso" data-i="${i}" aria-label="Togli il passo ${i + 1}">Togli</button></div></li>`).join('')}</ol>` : ''}
+  if (b.fase === 'passi') return `<h2>${esc(b.title)}</h2>${AI.accesa() && !b.steps.length ? `<div class="box">${campo('racconto', 'Racconta tutto insieme, come viene', b.racconto, 'Prima pulisco il fondo, poi…', 8000)}<div class="row">${detta('racconto')}<button class="go" data-f="dividiAI">Dividi in passi con l’AI</button></div></div><p class="mid mtt">Oppure un passo alla volta:</p>` : ''}${b.steps.length ? `<ol class="fatti">${b.steps.map((p, i) => `<li>${esc(p.do)}<div class="row"><button data-f="cambiaPasso" data-i="${i}">Cambia</button>${i ? `<button data-f="suPasso" data-i="${i}" aria-label="Sposta su il passo ${i + 1}">Sposta su</button>` : ''}<button data-f="viaPasso" data-i="${i}" aria-label="Togli il passo ${i + 1}">Togli</button></div></li>`).join('')}</ol>` : ''}
    ${campo('testo', b.steps.length ? 'E poi cosa fai?' : 'Cosa fai per prima cosa?', b.testo, b.steps.length ? 'Stendo la malta' : 'Pulisco bene il fondo e lo bagno')}
    <div class="row">${detta('testo')}<button class="go" data-f="aggiungiPasso">Aggiungi il passo</button></div>
    <div class="row"><button data-f="fase" data-v="info">Indietro</button>${b.steps.length > 1 ? '<button data-f="finePassi">Ho finito i passi</button>' : ''}</div>`;
-  if (b.fase === 'segreti') { const p = b.steps[b.i]; return `<p class="mid">Passo ${b.i + 1} di ${b.steps.length}</p><progress max="${b.steps.length}" value="${b.i + 1}" aria-label="Passi raccontati"></progress><h2 class="mt">${esc(p.do)}</h2>
-   ${campo('sign', 'Da cosa capisci che va bene? Cosa guardi, tocchi o senti?', p.sign, 'Il dito esce pulito')}<div class="row">${detta('sign')}</div>
-   ${campo('err', 'Dove sbaglia chi è alle prime armi?', p.err, 'Parte troppo presto')}<div class="row">${detta('err')}</div>
+  if (b.fase === 'segreti') { const p = b.steps[b.i], d = b.dom?.[p.id] || {}; return `<p class="mid">Passo ${b.i + 1} di ${b.steps.length}</p><progress max="${b.steps.length}" value="${b.i + 1}" aria-label="Passi raccontati"></progress><h2 class="mt">${esc(p.do)}</h2>
+   ${campo('sign', esc(d.sign || 'Da cosa capisci che va bene? Cosa guardi, tocchi o senti?'), p.sign, 'Il dito esce pulito')}<div class="row">${detta('sign')}</div>
+   ${campo('err', esc(d.err || 'Dove sbaglia chi è alle prime armi?'), p.err, 'Parte troppo presto')}<div class="row">${detta('err')}</div>
    <div class="row"><button data-f="segretoPrima">Indietro</button><button class="go" data-f="segretoDopo">${p.sign || p.err ? 'Avanti' : 'Avanti, qui non serve'}</button></div>`; }
   return `<h2>Ultime cose</h2>${campo('need', 'Cosa serve? Scrivi una cosa per riga', b.need, 'Cazzuola\nLivella\nGuanti', 3000)}
    <fieldset><legend>C'è qualcuno di questi pericoli?</legend>${PERICOLI.map(([k, t]) => `<label class="ck"><input type="checkbox" data-per="${k}" ${b.pericoli.includes(k) ? 'checked' : ''}>${t}</label>`).join('')}</fieldset>
-   ${campo('risk', 'Come ci si può fare male e come lo eviti?', b.risk, 'Metto i guanti e gli occhiali', 1200)}<div class="row">${detta('risk')}</div>
+   ${campo('risk', esc(b.dom?.risk || 'Come ci si può fare male e come lo eviti?'), b.risk, 'Metto i guanti e gli occhiali', 1200)}<div class="row">${detta('risk')}</div>
    ${campo('meteo', 'Cosa cambia con caldo, freddo o pioggia?', b.meteo, 'Con il sole forte bagno più spesso', 800)}<div class="row">${detta('meteo')}</div>
    <div class="row"><button data-f="fase" data-v="segreti">Indietro</button><button class="go" data-f="creaScheda">Crea la scheda</button></div>`;
 }
@@ -126,6 +135,7 @@ function corpoScheda(s) {
 }
 function traduci(s) {
   if (tradotta(s)) return lingua === 'it' ? '' : `<p class="mid sm mt no-p">Traduzione automatica: falla rileggere a chi parla ${NOMI[lingua]}.</p>`;
+  if (AI.accesa()) return `<div class="box no-p"><h3>Traduci in ${NOMI[lingua]}</h3><p class="mt">La scheda è ancora in italiano.</p><div class="row"><button class="go" data-f="traduciAI">Traduci con l’AI</button></div></div>`;
   return `<div class="box no-p"><h3>Traduci in ${NOMI[lingua]}</h3><p class="mt">La scheda è ancora in italiano. Puoi farla tradurre da un'AI che usi già, come Claude o ChatGPT.</p>
   <div class="row">${'Translator' in window ? '<button class="go" data-f="traduciQui">Traduci con il browser</button>' : ''}<button data-f="copiaRichiesta">1. Copia la richiesta</button></div>
   <label for="incolla">2. Incolla qui la risposta dell'AI</label><textarea id="incolla"></textarea><div class="row"><button data-f="usaTraduzione">3. Usa questa traduzione</button></div></div>`;
@@ -167,6 +177,7 @@ function vImpara(s) {
   else return `<div class="lez" lang="${lingua}" dir="${lingua === 'ar' ? 'rtl' : 'ltr'}"><div class="corpo"><h2>${esc(q.length ? l.done : l.read)}</h2>${semaforo(s, l)}<div lang="it" dir="ltr"><label for="nomeFine">Chi ha imparato?</label><input id="nomeFine" maxlength="40" value="${esc(nome)}" placeholder="Nome o iniziali" autocomplete="off"><div class="row"><button class="go" data-f="registra">Registra la prova</button></div></div></div><div class="nav"><a class="btn solo" href="#/scheda/${esc(s.id)}">${esc(l.close)}</a></div></div>`;
   return `<div class="lez"><progress max="${tot}" value="${i}" aria-label="Avanzamento"></progress><p class="n" lang="${lingua}" dir="${lingua === 'ar' ? 'rtl' : 'ltr'}">${i === 0 ? '' : i <= n ? `${esc(l.step)} ${i} / ${n}` : `${esc(l.test)} ${qi + 1} / ${q.length}`}</p>
   <div class="corpo" id="lettura" lang="${cod}" dir="${cod === 'ar' ? 'rtl' : 'ltr'}">${corpo}</div>${window.speechSynthesis ? `<div><button data-f="ascolta" lang="${lingua}">${esc(l.listen)}</button></div>` : ''}
+  ${AI.accesa() && i <= n ? `<details class="chiedi" lang="${lingua}" dir="${lingua === 'ar' ? 'rtl' : 'ltr'}"><summary>${esc(l.ask)}</summary><textarea id="domanda" maxlength="400" aria-label="${esc(l.ask)}"></textarea><div class="row"><button class="go" data-f="chiediAI">${esc(l.send)}</button></div><p id="risposta" class="mt" role="status"></p><p class="mid sm mt">${esc(l.aiNote)}</p></details>` : ''}
   <div class="nav" lang="${lingua}" dir="${lingua === 'ar' ? 'rtl' : 'ltr'}">${i ? `<button data-f="lezPrima">${esc(l.back)}</button>` : `<a class="btn" href="#/scheda/${esc(s.id)}">${esc(l.close)}</a>`}<button class="go" data-f="lezDopo" ${puo ? '' : 'disabled'}>${esc(i ? l.next : l.start)}</button></div></div>`;
 }
 
@@ -263,18 +274,38 @@ const F = {
   cambiaPasso(b) { if (bozza.testo.trim()) return avviso('Prima aggiungi il passo che stai scrivendo.'); const i = +b.dataset.i, [p] = bozza.steps.splice(i, 1); bozza.torna = { ...p, pos: i }; bozza.testo = p.do; salvaBozza(); disegna(true); $('testo').focus(); },
   suPasso(b) { const i = +b.dataset.i, a = bozza.steps; [a[i - 1], a[i]] = [a[i], a[i - 1]]; salvaBozza(); disegna(true); },
   viaPasso(b) { bozza.steps.splice(+b.dataset.i, 1); salvaBozza(); disegna(true); },
-  finePassi() { if (bozza.testo.trim()) return avviso('C’è un passo scritto e non aggiunto. Aggiungilo o cancella il testo.'); bozza.fase = 'segreti'; bozza.i = 0; salvaBozza(); disegna(); $('sign').focus({ preventScroll: true }); },
+  async accendiAI(b) { const c = $('codice').value.trim(); if (!c) return avviso('Scrivi il codice di accesso.'); try { const ok = await conAI(b, 'Controllo…', async () => { await AI.accendi(c); return true; }); if (ok) { disegna(true); avviso('AI accesa.'); } } catch (e) { avviso(e.message); } },
+  spegniAI() { AI.spegni(); disegna(true); avviso('AI spenta.'); },
+  async dividiAI(b) {
+    if (bozza.racconto.trim().length < 40) return avviso('Racconta il lavoro con almeno due o tre frasi.');
+    try {
+      const x = await conAI(b, 'Divido in passi…', () => AI.chiedi('passi', { title: bozza.title, trade: bozza.trade, racconto: bozza.racconto })); if (!x || bozza.steps.length) return;
+      const c = pulisci({ title: 'x', ...x }); if (c.steps.length < 2) throw new Error('Il racconto è troppo breve per ricavarne i passi. Aggiungi qualche dettaglio.');
+      bozza.steps = c.steps.map((p) => ({ ...p, id: nuovoId('p') })); bozza.need ||= c.need.join('\n'); bozza.risk ||= c.risk; bozza.meteo ||= c.meteo; salvaBozza(); disegna(); avviso('Controlla i passi con il mastro: correggi quelli che non tornano.');
+    } catch (e) { avviso(e.message); }
+  },
+  async traduciAI(b) { const s = qui(), l = lingua; try { const n = await conAI(b, 'Traduco…', () => AI.traduci(s.c, l)); const ora = trova(s.id); if (!n || !ora || (ora.ver || 0) !== (s.ver || 0)) return; await salva({ ...ora, tr: { ...ora.tr, [l]: n } }); disegna(true); } catch (e) { avviso(e.message); } },
+  async chiediAI(b) {
+    const q = $('domanda').value.trim(), s = qui(); if (q.length < 3) return;
+    try { const x = await conAI(b, '…', () => AI.chiedi('chiedi', { lingua, domanda: q, c: tradotta(s) ? contenuto(s) : s.c })), p = $('risposta'); if (!p || typeof x?.risposta !== 'string') return; p.textContent = x.risposta; p.className = x.trovata === true ? 'mt' : 'mt wait'; } catch (e) { avviso(e.message); }
+  },
+  async finePassi(b) { if (bozza.testo.trim()) return avviso('C’è un passo scritto e non aggiunto. Aggiungilo o cancella il testo.');
+    const chiave = JSON.stringify(bozza.steps.map((p) => [p.id, p.do]));
+    if (AI.accesa() && bozza.dom?.chiave !== chiave) {
+      try { const x = await conAI(b, 'Preparo le domande…', () => AI.chiedi('domande', { title: bozza.title, trade: bozza.trade, steps: bozza.steps })); if (!x) return; const d = { chiave, risk: typeof x.risk === 'string' ? x.risk.slice(0, 300) : '' }; for (const p of Array.isArray(x.steps) ? x.steps : []) if (bozza.steps.some((y) => y.id === p?.id)) d[p.id] = { sign: String(p.sign || '').slice(0, 300), err: String(p.err || '').slice(0, 300) }; bozza.dom = d; } catch (e) { bozza.dom = null; bozza.fase = 'segreti'; bozza.i = 0; salvaBozza(); disegna(); return avviso(e.message + ' Uso le domande fisse.'); }
+    } bozza.fase = 'segreti'; bozza.i = 0; salvaBozza(); disegna(); $('sign').focus({ preventScroll: true }); },
   segretoPrima() { if (bozza.i) bozza.i--; else bozza.fase = 'passi'; salvaBozza(); disegna(); },
   segretoDopo() { if (bozza.i + 1 < bozza.steps.length) bozza.i++; else bozza.fase = 'fine'; salvaBozza(); disegna(); $('sign')?.focus({ preventScroll: true }); },
-  async creaScheda() {
+  async creaScheda(btn) {
     const b = bozza, per = PERICOLI.filter(([k]) => b.pericoli.includes(k)), aperti = [];
     if (per.length && !b.risk.trim()) aperti.push('Mancano le protezioni per questi pericoli: ' + per.map((p) => p[1].toLowerCase()).join('; ') + '.');
     else if (per.length) aperti.push('Verificare che le protezioni bastino per: ' + per.map((p) => p[1].toLowerCase()).join('; ') + '.');
     if (!b.risk.trim() && !per.length) aperti.push('Il mastro non ha indicato rischi: verificare che sia davvero così.');
     if (!b.steps.some((p) => p.sign.trim())) aperti.push('Nessun passo dice come capire che va bene.');
-    const c = pulisci({ title: b.title, risk: b.risk, meteo: b.meteo, need: b.need.split('\n'), open: aperti, steps: b.steps, quiz: [] });
+    let c = pulisci({ title: b.title, risk: b.risk, meteo: b.meteo, need: b.need.split('\n'), open: aperti, steps: b.steps, quiz: [] }), nota = '';
+    if (AI.accesa()) try { const n = await conAI(btn, 'Sistemo la scheda…', () => AI.rifinisci(b, c, per.map((p) => p[1]))); if (!n) return; c = n; } catch (e) { nota = e.message; }
     const s = await salva({ id: nuovoId('s'), trade: b.trade.trim() || 'Mestiere non indicato', who: b.who.trim() || 'Nome non indicato', status: 'wait', tech: '', note: '', okAt: 0, ver: 0, at: Date.now(), c, tr: {}, media: [] });
-    bozza = VUOTA(); salvaBozza(); lingua = 'it'; A.nota.set('lingua', 'it'); location.replace('#/scheda/' + s.id);
+    bozza = VUOTA(); salvaBozza(); lingua = 'it'; A.nota.set('lingua', 'it'); location.replace('#/scheda/' + s.id); if (nota) setTimeout(() => avviso(nota), 200);
   },
   async invia() { const s = qui(), url = await collegamento(s); if (navigator.share) { try { await navigator.share({ title: s.c.title, text: 'Scheda Fatt Mastro: ' + s.c.title, url }); return; } catch (e) { if (e.name === 'AbortError') return; } } avviso(await copiaTesto(url) ? 'Link copiato. Incollalo in un messaggio.' : 'Non riesco a copiare il link su questo browser.'); },
   async qr() { try { (await disegnaQr(qui())).scrollIntoView({ block: 'center' }); } catch (e) { avviso(e.message === 'lunga' ? 'La scheda è troppo lunga per un QR. Usa Invia il link.' : 'Non riesco a creare il QR.'); } },

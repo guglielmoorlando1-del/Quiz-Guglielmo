@@ -56,3 +56,4 @@ progress::-webkit-progress-bar{background:var(--soft)}progress::-webkit-progress
 .lez{min-height:calc(100dvh - 146px)}.lez .corpo .ph,.lez .q{margin:18px 0 20px}
 .torna{display:inline-block;color:var(--link);font-weight:600;padding:10px 0;margin-top:-10px}
 @page{margin:15mm}
+.chiedi{margin-top:12px}.chiedi summary{font-size:19px;padding:12px 0}
