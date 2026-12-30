@@ -4,12 +4,13 @@ export const LINGUE = { it: 'Italiano', ro: 'Română', ar: 'العربية' };
 const testo = (x, max = 600) => (typeof x === 'string' ? x.replace(/\s+/g, ' ').trim().slice(0, max) : '');
 const lista = (x, n = 30, max = 300) => (Array.isArray(x) ? x : []).slice(0, n).map((v) => testo(v, max)).filter(Boolean);
 const num = (n) => (Number.isFinite(n) && n > 0 && n < 4e12 ? Math.floor(n) : 0);
+const segno = (x) => (typeof x === 'string' && /^[a-z]{2,12}$/.test(x) ? x : '');
 export const idValido = (x) => typeof x === 'string' && /^[\w-]{1,60}$/.test(x);
 
 export function pulisci(c) {
   return {
     title: testo(c?.title, 120), risk: testo(c?.risk, 1200), meteo: testo(c?.meteo, 800), need: lista(c?.need),
-    steps: (Array.isArray(c?.steps) ? c.steps : []).slice(0, 30).map((p) => ({ do: testo(p?.do), sign: testo(p?.sign), err: testo(p?.err) })).filter((p) => p.do),
+    steps: (Array.isArray(c?.steps) ? c.steps : []).slice(0, 30).map((p) => ({ do: testo(p?.do), sign: testo(p?.sign), err: testo(p?.err), ic: segno(p?.ic) })).filter((p) => p.do),
   };
 }
 /* Una traduzione vale solo se ha gli stessi passi, segnali, errori e avvertenze. */
@@ -55,8 +56,8 @@ export function unisci(mia, nuova) {
 }
 
 /* ---- La scheda viaggia dentro l'indirizzo, dopo il #: non passa da nessun archivio ---- */
-const corto = (c) => [c.title, c.risk, c.meteo, c.need, c.steps.map((p) => [p.do, p.sign, p.err])];
-const lungo = (a) => ({ title: a?.[0], risk: a?.[1], meteo: a?.[2], need: a?.[3], steps: (a?.[4] || []).map((p) => ({ do: p?.[0], sign: p?.[1], err: p?.[2] })) });
+const corto = (c) => [c.title, c.risk, c.meteo, c.need, c.steps.map((p) => [p.do, p.sign, p.err, ...(p.ic ? [p.ic] : [])])];
+const lungo = (a) => ({ title: a?.[0], risk: a?.[1], meteo: a?.[2], need: a?.[3], steps: (a?.[4] || []).map((p) => ({ do: p?.[0], sign: p?.[1], err: p?.[2], ic: p?.[3] })) });
 const lungo1 = (a) => ({ title: a?.[0], risk: a?.[1], meteo: a?.[2], need: a?.[3], steps: (a?.[5] || []).map((p) => ({ do: p?.[1], sign: p?.[2], err: p?.[3] })) });
 const b64 = (u) => { let s = ''; for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode(...u.subarray(i, i + 8192)); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
 const unb64 = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
