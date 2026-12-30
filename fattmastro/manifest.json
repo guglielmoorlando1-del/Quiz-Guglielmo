@@ -1,0 +1,17 @@
+{
+  "id": "./",
+  "name": "Fatt Mastro",
+  "short_name": "Fatt Mastro",
+  "description": "Il mestiere, da chi lo sa fare a chi comincia",
+  "lang": "it",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#23408e",
+  "theme_color": "#23408e",
+  "icons": [
+    { "src": "icona-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icona-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icona-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
